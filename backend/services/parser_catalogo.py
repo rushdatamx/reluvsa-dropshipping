@@ -673,6 +673,170 @@ def _leer_master_difrisa(ws) -> ResultadoCatalogo:
                              sku_unicos_master=len(grupos))
 
 
+VAZLO_OBLIGATORIOS = {"marca": "MARCA", "modelo": "MODELO", "cilindraje": "CILINDRAJE",
+                      "anos": "AÑOS", "posicion": "POSICIÓN", "linea": "LINEA",
+                      "producto": "PRODUCTO"}
+VAZLO_OPCIONALES = {"descripcion": ("descripcion",), "notas": ("notas esp", "notas"),
+                    "precio": ("precio",), "stock": ("existencias", "stock")}
+
+
+def _parece_vazlo(ws) -> bool:
+    """Huella del master VAZLO: sus 7 encabezados obligatorios en la fila 1."""
+    headers = {_normalizar(c) for c in next(ws.iter_rows(min_row=1, max_row=1, values_only=True), ())}
+    return set(VAZLO_OBLIGATORIOS) <= headers
+
+
+def _motor_vazlo(valor) -> str:
+    """Normaliza CILINDRAJE del master VAZLO sin inventar datos.
+
+    'L4 2' -> 'L4 2.0L' · 'V6 3.5' -> 'V6 3.5L' · '- -' -> '' · 'V6 -' -> 'V6'
+    '- 2.5' -> '2.5L' · '- ELECTRIC' -> 'Eléctrico'. Lo demás pasa tal cual.
+    """
+    texto = _texto(valor)
+    partes = texto.split(" ", 1)
+    arq = partes[0] if partes and partes[0] != "-" else ""
+    resto = partes[1].strip() if len(partes) > 1 else ""
+    if not texto or texto.strip("- ") == "":
+        return ""
+    if resto.upper().startswith("ELECTRIC"):
+        return " ".join(x for x in (arq, "Eléctrico") if x)
+    if resto in ("", "-"):
+        return arq
+    if re.fullmatch(r"\d+(?:\.\d+)?", resto):
+        litros = resto if "." in resto else resto + ".0"
+        return " ".join(x for x in (arq, litros + "L") if x)
+    return texto
+
+
+def _leer_master_vazlo(ws) -> ResultadoCatalogo:
+    """Lee la PRIMERA pestaña del master VAZLO (una fila por compatibilidad).
+
+    Columnas por encabezado: A–G obligatorias; DESCRIPCION (H), Notas Esp (I),
+    Precio (K) y Existencias (L) opcionales. La columna de imágenes se ignora.
+    """
+    headers = [_normalizar(c) for c in next(ws.iter_rows(min_row=1, max_row=1, values_only=True), ())]
+    idx = {}
+    for clave in VAZLO_OBLIGATORIOS:
+        if clave in headers:
+            idx[clave] = headers.index(clave)
+    faltan = [nombre for clave, nombre in VAZLO_OBLIGATORIOS.items() if clave not in idx]
+    if faltan:
+        raise ValueError("El master VAZLO no trae en la primera pestaña los encabezados: "
+                         + ", ".join(faltan) + ".")
+    for clave, alias in VAZLO_OPCIONALES.items():
+        idx[clave] = next((headers.index(a) for a in alias if a in headers), None)
+
+    def celda(row, clave):
+        i = idx.get(clave)
+        return row[i] if i is not None and i < len(row) else None
+
+    grupos, errores, registros_stock = {}, [], {}
+    filas_master = validas = invalidas = duplicados = 0
+    stock_presente = False
+    for n, row in enumerate(ws.iter_rows(min_row=2, values_only=True), 2):
+        if not any(_texto(v) for v in row):
+            continue
+        filas_master += 1
+        sku, linea = _texto(celda(row, "producto")), _texto(celda(row, "linea"))
+        compat_err = {"clave": sku, "armadora": celda(row, "marca"), "modelo": celda(row, "modelo"),
+                      "anio": celda(row, "anos")}
+        if not sku or not linea:
+            invalidas += 1
+            errores.append(_error(n, compat_err, "Falta PRODUCTO (SKU) o LINEA"))
+            continue
+        clave = sku.upper()
+        grupo = grupos.setdefault(clave, {
+            "clave": sku, "producto": linea, "linea": linea, "lineas": [],
+            "formato": "master_vazlo", "compatibilidades": [], "especificaciones": [],
+            "filas_origen": [], "precios": [], "_vistos": {},
+        })
+        grupo["filas_origen"].append(n)
+        _agregar_unico(grupo["especificaciones"], _texto(celda(row, "notas")))
+        precio_raw = celda(row, "precio")
+        if _texto(precio_raw) == "":
+            grupo["precios"].append(None)
+        else:
+            numero = _numero_positivo(precio_raw)
+            grupo["precios"].append(numero if numero is not None else "invalido")
+        stock_raw = celda(row, "stock")
+        if _texto(stock_raw):
+            stock_presente = True
+        stock, motivo = _stock_entero(stock_raw)
+        registros_stock.setdefault(clave, []).append({"fila": n, "clave": sku, "stock": stock, "motivo": motivo})
+
+        armadora, modelo = _texto(celda(row, "marca")), _texto(celda(row, "modelo"))
+        rango = re.fullmatch(r"\s*(\d{4})\s*-\s*(\d{4})\s*", _texto(celda(row, "anos")))
+        inicio, fin = (int(rango.group(1)), int(rango.group(2))) if rango else (None, None)
+        if not armadora or not modelo:
+            invalidas += 1
+            errores.append(_error(n, compat_err, "Compatibilidad incompleta (MARCA/MODELO)"))
+            continue
+        if inicio is None or not (1900 <= inicio <= fin <= 2100):
+            invalidas += 1
+            errores.append(_error(n, compat_err, "Años de compatibilidad inválidos"))
+            continue
+        posicion = _texto(celda(row, "posicion"))
+        if posicion.strip("- ") == "":
+            posicion = ""
+        compat = {"armadora": armadora, "modelo": modelo, "motor": _motor_vazlo(celda(row, "cilindraje")),
+                  "posicion": posicion, "producto": linea, "linea": linea,
+                  "inicio": inicio, "fin": fin, "fila": n, "notas": []}
+        llave = tuple(_normalizar(compat[k]) for k in ("armadora", "modelo", "motor", "posicion", "producto")) + (inicio, fin)
+        nota = _texto(celda(row, "descripcion"))
+        existente = grupo["_vistos"].get(llave)
+        if existente is not None:
+            # Misma compatibilidad que sólo cambia en H (p.ej. AUTOMATIC/MANUAL):
+            # una publicación; la nota se conserva para la descripción.
+            duplicados += 1
+            _agregar_unico(existente["notas"], nota)
+            continue
+        _agregar_unico(compat["notas"], nota)
+        # Sólo cuentan las líneas con compatibilidad publicable: así el filtro
+        # por Producto no muestra líneas que no generan nada.
+        if not grupo["lineas"]:
+            grupo["producto"] = grupo["linea"] = linea
+        _agregar_unico(grupo["lineas"], linea)
+        grupo["_vistos"][llave] = compat
+        grupo["compatibilidades"].append(compat)
+        validas += 1
+
+    # Stock opcional (decisión de Mario): si NINGUNA celda trae dato, el stock
+    # queda vacío para captura manual (como GONHER). Si trae algo, aplica la
+    # misma validación estricta que KG/CAUPLAS.
+    excluidos = set()
+    stocks = {}
+    if stock_presente:
+        stocks, excluidos = _stocks_por_sku(
+            registros_stock, lambda r, motivo: errores.append(_error(r["fila"], {"clave": r["clave"]}, motivo)))
+
+    precio_presente = any(v is not None for g in grupos.values() for v in g["precios"])
+    piezas, sin_precio, inconsistentes = [], 0, 0
+    for clave, p in grupos.items():
+        p.pop("_vistos")
+        precios_raw = p.pop("precios")
+        p["stock"] = stocks.get(clave) if stock_presente else None
+        p["costo"] = None
+        if precio_presente:
+            distintos = {v for v in precios_raw if v is not None}
+            if len(distintos) == 1 and "invalido" not in distintos and all(v is not None for v in precios_raw):
+                p["costo"] = next(iter(distintos))
+            else:
+                sin_precio += 1
+                if len(distintos - {"invalido"}) > 1:
+                    inconsistentes += 1
+                motivo = ("Precio vacío: se publica sin precio" if not distintos else
+                          "Precio inválido o inconsistente: se publica sin precio")
+                errores.append(_error(p["filas_origen"][0], {"clave": p["clave"]}, motivo))
+        if clave in excluidos or not p["compatibilidades"]:
+            continue
+        piezas.append(p)
+    return ResultadoCatalogo(piezas, "master_vazlo", filas_master, validas, invalidas,
+                             duplicados_descartados=duplicados, precio_presente=precio_presente,
+                             sku_sin_precio=sin_precio if precio_presente else len(grupos),
+                             sku_precio_inconsistente=inconsistentes, errores=errores,
+                             sku_unicos_master=len(grupos))
+
+
 def _leer_master_kims(ws) -> ResultadoCatalogo:
     valido, columnas = _headers_kims(ws)
     if not valido:
@@ -1206,6 +1370,12 @@ def leer_catalogo_detallado(ruta, perfil: PerfilCatalogo) -> ResultadoCatalogo:
         if perfil.codigo_bodega == "DIFIRSA":
             # DIFIRSA debe procesarse únicamente desde la primera pestaña.
             return _leer_master_difrisa(wb.worksheets[0])
+        if perfil.codigo_bodega == "VAZLO":
+            # VAZLO: sólo la primera pestaña. Va antes que AG porque el master
+            # AG trae una columna 'VAZLO' (equivalencias).
+            return _leer_master_vazlo(wb.worksheets[0])
+        if _parece_vazlo(wb.worksheets[0]):
+            raise ValueError("Este archivo parece ser el master de VAZLO; selecciona VAZLO como proveedor.")
         hoja_ag = _hoja_ag(wb)
         if hoja_ag is not None:
             return _leer_master_ag(hoja_ag)

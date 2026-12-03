@@ -12,13 +12,22 @@ hoja puede quedar vacía (sólo encabezados), y el libro se genera incluso si to
 candidatos exceden el límite. La pestaña principal contiene únicamente títulos de
 hasta 60 caracteres. Configuración, fotos y validación de URLs se aplican también a
 las filas pendientes.
-VAZLO sigue sin ser un perfil de Publicaciones Masivas.
+VAZLO se agregó el 2026-12-03 (ver la actualización de abajo).
 
 Implementación: `generar_filas_con_reporte` conserva cada variante como fila calculada
 en `backend/services/generador_plantilla.py`; `escribir_xlsx` escribe la pestaña, y
 `POST /api/publicaciones/generar` entrega sólo las exclusiones por longitud al
 escritor después de aplicar filtros de producto/sistema. El reporte se limita al
 catálogo y filtros solicitados en esa generación.
+
+## Actualización 2026-12-03 — master VAZLO
+
+VAZLO tiene ahora el formato independiente `master_vazlo`, despachado por proveedor (sólo la
+primera pestaña, antes que los detectores AG/GONHER/KIMS/CAUPLAS/KG). SKU = columna G tal cual.
+El título sale de LINEA + POSICIÓN + vehículo con el reparto de años de KG. Precio y stock son
+opcionales: si vienen vacíos, la plantilla los deja vacíos para captura manual. Fotos pendientes.
+Contrato completo, línea base y riesgos (memoria, SKU sin prefijo):
+`docs/master-vazlo-publicaciones-masivas.md`.
 
 > Leer antes de tocar `services/aplicaciones_kg.py`, `generador_plantilla.py`,
 > `precio_publicacion.py`, `parser_catalogo.py`, `perfiles_catalogo.py` o
@@ -301,10 +310,10 @@ dominio autorizado para ese proveedor, responde correctamente y mide al menos
 Imagen 6–10 permanece vacía. La pantalla informa las válidas y cada causa de
 exclusión. Regla técnica completa: `docs/validacion-imagenes-catalogo.md`.
 
-### 5.3 Hay perfiles de KG y CAUPLAS
+### 5.3 Perfiles disponibles
 
-`PERFILES` en `perfiles_catalogo.py` tiene **KeepOnGreen y CAUPLAS**. KIM, AG y
-VAZLO dan **400 con mensaje claro**, no un archivo mal armado.
+`PERFILES` en `perfiles_catalogo.py` tiene **AG, CAUPLAS, DIFIRSA, GONHER, KG, KIM y
+VAZLO**. Un proveedor sin perfil da **400 con mensaje claro**, no un archivo mal armado.
 
 **Agregar uno es escribir un perfil (dónde vive cada columna), no un módulo
 nuevo:** el parseo del catálogo es lo único específico por proveedor; la

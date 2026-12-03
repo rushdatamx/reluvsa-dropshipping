@@ -237,19 +237,68 @@ def _titulo_master(producto, compat, anios, permitir_exceso=False) -> Optional[s
     return ultimo if permitir_exceso else None
 
 
-def _variantes_master(producto, compat):
+# Alias del master VAZLO. Tercera y última alternativa de la cascada: primero
+# el nombre completo con marca, luego sin marca y sólo entonces se abrevia la
+# LINEA. Nunca se recortan posición, modelo, motor ni años.
+ALIAS_PRODUCTO_VAZLO = {
+    "soporte de motor": "Soporte Motor",
+    "soporte de transmision": "Soporte Transmisión",
+    "soporte de flecha cardan": "Soporte Cardan",
+    "soporte de torsion": "Soporte Torsión",
+    "soporte de diferencial": "Soporte Diferencial",
+    "base de amortiguador": "Base Amortiguador",
+    "buje de puente": "Buje Puente",
+    "amortiguadores y struts": "Amortiguador",
+    "topes de rebote amortiguador": "Tope Amortiguador",
+    "amortiguadores quinta puerta": "Amortiguador Quinta Puerta",
+    "gomas barra estabilizadora": "Gomas Estabilizadora",
+    "tornillo estabilizador": "Tornillo Estabilizador",
+    "terminal direccion": "Terminal Dirección",
+    "buje de horquilla": "Buje Horquilla",
+    "bujes de horquilla": "Bujes Horquilla",
+    "buje de brazo de control": "Buje Brazo Control",
+    "bujes de brazo de control": "Bujes Brazo Control",
+    "juntas homocineticas": "Junta Homocinética",
+    "cubre polvo": "Cubrepolvo",
+}
+
+
+def _titulo_vazlo(producto, compat, anios, permitir_exceso=False) -> Optional[str]:
+    producto = " ".join(str(producto or "").split())
+    posicion = " ".join(str(compat.get("posicion") or "").split())
+    marca = " ".join(str(compat.get("armadora") or "").split())
+    vehiculo = " ".join(x for x in (str(compat.get("modelo") or ""), str(compat.get("motor") or ""), anios) if x)
+    alias = ALIAS_PRODUCTO_VAZLO.get(_sin_acentos(producto), producto)
+    intentos = [f"{producto} {posicion} para {marca} {vehiculo}",
+                f"{producto} {posicion} para {vehiculo}",
+                f"{alias} {posicion} para {vehiculo}"]
+    ultimo = ""
+    for titulo in intentos:
+        titulo = re.sub(r"\s+", " ", titulo).strip()
+        ultimo = titulo
+        if len(titulo) <= MAX_TITULO: return titulo
+    return ultimo if permitir_exceso else None
+
+
+def _variantes_master(producto, compat, titular=None):
+    """Rango completo inicio/fin + 2 bloques balanceados (subdivididos si no caben).
+
+    `titular` permite reutilizar el mismo reparto de años con otra cascada de
+    título (VAZLO); por default es la de KG.
+    """
+    titular = titular or _titulo_master
     inicio, fin = compat["inicio"], compat["fin"]
     if inicio == fin:
-        titulo = _titulo_master(producto, compat, str(inicio))
+        titulo = titular(producto, compat, str(inicio))
         return ([titulo] if titulo else []), ([] if titulo else [(str(inicio), "Título excede 60 caracteres")])
     variantes, excluidas = [], []
     rango = f"{inicio}/{fin}"
-    titulo = _titulo_master(producto, compat, rango)
+    titulo = titular(producto, compat, rango)
     (variantes if titulo else excluidas).append(titulo or (rango, "Título excede 60 caracteres"))
     anios = list(range(inicio, fin + 1)); corte = (len(anios) + 1) // 2
 
     def agregar_bloque(bloque):
-        texto = " ".join(map(str, bloque)); t = _titulo_master(producto, compat, texto)
+        texto = " ".join(map(str, bloque)); t = titular(producto, compat, texto)
         if t: variantes.append(t)
         elif len(bloque) > 1:
             mitad = (len(bloque) + 1) // 2
@@ -464,6 +513,47 @@ def _describir_master(pieza, config):
         ]
     if config.descripcion_base: partes += ["", config.descripcion_base.strip()]
     return "\n".join(str(x).strip() for x in partes)
+
+
+# Límite de la descripción: la celda de Excel admite 32,767 caracteres y ML
+# 50,000. Se corta por compatibilidades COMPLETAS y se dice cuántas faltan.
+MAX_DESCRIPCION = 32000
+
+
+def _describir_vazlo(pieza, config):
+    cabeza = [" / ".join(pieza.get("lineas") or [pieza.get("producto", "")]), "",
+              "Número de parte: " + str(pieza.get("clave", ""))]
+    if pieza.get("especificaciones"):
+        cabeza += ["", "Especificaciones:"] + list(pieza["especificaciones"])
+    compatibles = []
+    for c in pieza.get("compatibilidades", []):
+        anios = str(c["inicio"]) if c["inicio"] == c["fin"] else f"{c['inicio']}-{c['fin']}"
+        texto = " ".join(x for x in (c.get("armadora"), c.get("modelo"), c.get("motor"), anios,
+                                      c.get("posicion")) if x)
+        if c.get("notas"):
+            texto += " — " + " / ".join(c["notas"])
+        if texto not in compatibles:
+            compatibles.append(texto)
+    pie = ["", config.descripcion_base.strip()] if config.descripcion_base else []
+
+    def armar(lista, faltan):
+        partes = list(cabeza)
+        if lista:
+            partes += ["", "Compatibilidades:"] + lista
+        if faltan:
+            partes.append(f"…y {faltan} compatibilidades más")
+        return "\n".join(str(x).strip() for x in partes + pie)
+
+    descripcion = armar(compatibles, 0)
+    if len(descripcion) <= MAX_DESCRIPCION:
+        return descripcion
+    base = len(armar([], len(compatibles)))
+    usados, total = [], base + len("\n\nCompatibilidades:")
+    for texto in compatibles:
+        if total + len(texto) + 1 > MAX_DESCRIPCION:
+            break
+        usados.append(texto); total += len(texto) + 1
+    return armar(usados, len(compatibles) - len(usados))
 
 
 def _describir_cauplas(pieza, config):
@@ -682,6 +772,32 @@ def _fila_pendiente(exclusion, pieza, titulo, precio, descripcion, aplicacion,
 def generar_filas_con_reporte(piezas, config):
     filas, exclusiones, deduplicadas, vistos = [], [], 0, set()
     for pieza in piezas:
+        if pieza.get("formato") == "master_vazlo":
+            descripcion = _describir_vazlo(pieza, config)
+            for compat in pieza.get("compatibilidades", []):
+                producto = compat.get("producto", "")
+                precio = calcular_precio(pieza.get("costo"), producto, config.params_precio)
+                titulos, fuera = _variantes_master(producto, compat, titular=_titulo_vazlo)
+                for anios, motivo in fuera:
+                    candidato = _titulo_vazlo(producto, compat, anios, permitir_exceso=True)
+                    exclusion = {**_exclusion_titulo("VAZLO", pieza.get("clave"), compat.get("fila"),
+                        candidato, compat, anios), "fila": compat.get("fila"), "clave": pieza.get("clave"),
+                        "armadora": compat.get("armadora"), "modelo": compat.get("modelo"),
+                        "inicio": compat.get("inicio"), "fin": compat.get("fin"), "motivo": motivo}
+                    exclusiones.append(_fila_pendiente(exclusion, pieza, candidato, precio, descripcion,
+                        anios, stock=pieza.get("stock"), linea=producto))
+                for titulo in titulos:
+                    par = (str(pieza.get("clave")).upper(), " ".join(_sin_acentos(titulo).split()))
+                    if par in vistos:
+                        deduplicadas += 1
+                        continue
+                    vistos.add(par)
+                    # Sin metadato `compatibilidad`: el cruce contra Publicaciones ML
+                    # es exacto SKU + título (set), como KG — O(1) con 130k filas.
+                    filas.append(FilaPublicacion(titulo, str(pieza.get("clave") or "").strip(), producto,
+                        precio, descripcion, f"{compat.get('inicio')}-{compat.get('fin')}", False, [],
+                        compat.get("fila"), stock=pieza.get("stock")))
+            continue
         if pieza.get("formato") == "master_difrisa":
             descripcion = _describir_difrisa(pieza, config)
             precio = calcular_precio(pieza.get("costo"), pieza.get("linea", ""), config.params_precio)
@@ -852,7 +968,7 @@ def generar_filas_con_reporte(piezas, config):
 def generar_filas(piezas, config: ConfiguracionProveedor,
                   incluir_truncadas: bool = False) -> List[FilaPublicacion]:
     """Expande cada pieza del catálogo en sus N publicaciones."""
-    if piezas and piezas[0].get("formato") in {"master_kg", "master_cauplas", "master_kims", "master_gonher", "master_ag", "master_difrisa"}:
+    if piezas and piezas[0].get("formato") in {"master_kg", "master_cauplas", "master_kims", "master_gonher", "master_ag", "master_difrisa", "master_vazlo"}:
         return generar_filas_con_reporte(piezas, config)[0]
     filas: List[FilaPublicacion] = []
 
@@ -932,7 +1048,7 @@ def escribir_xlsx(filas: List[FilaPublicacion], config: ConfiguracionProveedor,
     for col, ancho in (("A", 58), ("M", 60), ("L", 18)):
         ws.column_dimensions[col].width = ancho
 
-    if config.codigo_bodega.strip().upper() in {"AG", "CAUPLAS", "GONHER", "KG", "KIM", "DIFIRSA"}:
+    if config.codigo_bodega.strip().upper() in {"AG", "CAUPLAS", "GONHER", "KG", "KIM", "DIFIRSA", "VAZLO"}:
         pendientes = wb.create_sheet("Títulos por corregir")
         for col, nombre in enumerate(COLUMNAS, 1):
             celda = pendientes.cell(1, col, nombre)

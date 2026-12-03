@@ -35,6 +35,12 @@ from services.validacion_imagenes import filtrar_imagenes
 
 router = APIRouter(prefix="/api/publicaciones", tags=["publicaciones"])
 
+# Formatos master: generan una fila por variante y cruzan SKU + título.
+FORMATOS_MASTER = {"master_kg", "master_cauplas", "master_kims", "master_gonher",
+                   "master_ag", "master_difrisa", "master_vazlo"}
+# Formatos cuyo Producto vive en CADA compatibilidad (un SKU puede tener varios).
+FORMATOS_PRODUCTO_POR_COMPAT = {"master_cauplas", "master_gonher", "master_vazlo"}
+
 TMP_DIR = Path(tempfile.gettempdir()) / "reluvsa_publicaciones"
 TMP_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -79,11 +85,11 @@ def _leer_o_400(ruta, perfil):
             detail="No pude leer este archivo como Excel. Verifica que sea el catálogo del proveedor.",
         )
     if not resultado.piezas:
-        if perfil.codigo_bodega == "DIFIRSA" and resultado.formato == "master_difrisa":
+        if resultado.formato in {"master_difrisa", "master_vazlo"}:
             motivos = Counter(error.get("motivo", "Registro inválido") for error in resultado.errores)
             detalle = "; ".join(f"{motivo}: {cantidad}" for motivo, cantidad in motivos.most_common(4))
             raise HTTPException(status_code=400, detail=(
-                "Leí los encabezados DIFIRSA, pero no quedaron piezas con compatibilidades utilizables. "
+                f"Leí los encabezados {perfil.codigo_bodega}, pero no quedaron piezas con compatibilidades utilizables. "
                 f"{detalle or 'Revisa las filas de compatibilidad.'}"
             ))
         if perfil.codigo_bodega == "AG" and resultado.formato == "master_ag":
@@ -102,7 +108,8 @@ def _leer_o_400(ruta, perfil):
                     f"{chr(65 + perfil.col_clave)}."),
         )
     formato_esperado = {"AG": "master_ag", "CAUPLAS": "master_cauplas", "KIM": "master_kims",
-                        "GONHER": "master_gonher", "DIFIRSA": "master_difrisa"}.get(perfil.codigo_bodega)
+                        "GONHER": "master_gonher", "DIFIRSA": "master_difrisa",
+                        "VAZLO": "master_vazlo"}.get(perfil.codigo_bodega)
     if formato_esperado and resultado.formato != formato_esperado:
         raise HTTPException(
             status_code=400,
@@ -203,7 +210,7 @@ async def analizar(
         publicados = set()
         if ruta_pub:
             try:
-                publicados = (leer_publicaciones(ruta_pub) if lectura.formato in {"master_kg", "master_cauplas", "master_kims", "master_gonher", "master_ag", "master_difrisa"}
+                publicados = (leer_publicaciones(ruta_pub) if lectura.formato in FORMATOS_MASTER
                               else leer_skus_publicados(ruta_pub))
             except Exception:
                 raise HTTPException(
@@ -213,24 +220,24 @@ async def analizar(
                 )
 
         cfg = ConfiguracionProveedor(codigo_bodega=codigo_bodega)
-        if lectura.formato in {"master_kg", "master_cauplas", "master_kims", "master_gonher", "master_ag", "master_difrisa"}:
+        if lectura.formato in FORMATOS_MASTER:
             candidatos, reporte = generar_filas_con_reporte(piezas, cfg)
             cruce_v = cruzar_variantes(candidatos, publicados)
             filas = cruce_v["pendientes"]
             sku_publicados = {sku for sku, _ in publicados}
             por_producto = []
-            productos = ({p["linea"] for p in piezas} if lectura.formato in {"master_kg", "master_kims", "master_ag", "master_difrisa"} else
-                         {producto for p in piezas for producto in p.get("lineas", [])})
+            por_compat = lectura.formato in FORMATOS_PRODUCTO_POR_COMPAT
+            productos = ({producto for p in piezas for producto in p.get("lineas", [])} if por_compat
+                         else {p["linea"] for p in piezas})
             for producto in sorted(productos):
-                pp = [p for p in piezas if (p["linea"] == producto if lectura.formato in {"master_kg", "master_kims", "master_ag", "master_difrisa"}
-                                            else producto in p.get("lineas", []))]
+                pp = [p for p in piezas if (producto in p.get("lineas", []) if por_compat
+                                            else p["linea"] == producto)]
                 cand = [f for f in candidatos if f.linea == producto]
                 pend = [f for f in filas if f.linea == producto]
                 por_producto.append({"linea": producto, "producto": producto, "piezas": len(pp),
-                    "compatibilidades": (sum(len(p["compatibilidades"]) for p in pp)
-                        if lectura.formato in {"master_kg", "master_kims", "master_ag", "master_difrisa"} else
-                        sum(1 for p in pp for c in p["compatibilidades"]
-                            if c.get("producto" if lectura.formato == "master_cauplas" else "linea") == producto)),
+                    "compatibilidades": (sum(1 for p in pp for c in p["compatibilidades"]
+                            if c.get("linea" if lectura.formato == "master_gonher" else "producto") == producto)
+                        if por_compat else sum(len(p["compatibilidades"]) for p in pp)),
                     "publicaciones": len(cand), "publicaciones_faltantes": len(pend)})
             errores = lectura.errores + reporte["exclusiones"]
             por_sistema = []
@@ -362,10 +369,10 @@ async def generar(
             except (ValueError, TypeError):
                 raise HTTPException(status_code=400, detail="El filtro de líneas no es una lista válida.")
             if elegidas:
-                if lectura.formato in {"master_cauplas", "master_gonher"}:
+                if lectura.formato in FORMATOS_PRODUCTO_POR_COMPAT:
                     filtradas = []
                     for pieza in piezas:
-                        campo = "producto" if lectura.formato == "master_cauplas" else "linea"
+                        campo = "linea" if lectura.formato == "master_gonher" else "producto"
                         compatibilidades = [c for c in pieza.get("compatibilidades", [])
                                             if (c.get(campo) or "").upper() in elegidas]
                         if compatibilidades:
@@ -408,7 +415,7 @@ async def generar(
         )
 
         titulos_por_corregir = []
-        if lectura.formato in {"master_kg", "master_cauplas", "master_kims", "master_gonher", "master_ag", "master_difrisa"}:
+        if lectura.formato in FORMATOS_MASTER:
             filas, reporte_titulos = generar_filas_con_reporte(piezas, config)
             titulos_por_corregir = [e for e in reporte_titulos["exclusiones"]
                                      if e.get("motivo") == "Título excede 60 caracteres"]
@@ -418,7 +425,7 @@ async def generar(
             asignar_imagenes_cauplas(filas + [e["fila_publicacion"] for e in titulos_por_corregir], galerias_cauplas)
         if galerias_ag is not None:
             asignar_imagenes_ag(filas + [e["fila_publicacion"] for e in titulos_por_corregir], galerias_ag)
-        if ruta_pub and solo_faltantes and lectura.formato in {"master_kg", "master_cauplas", "master_kims", "master_gonher", "master_ag", "master_difrisa"}:
+        if ruta_pub and solo_faltantes and lectura.formato in FORMATOS_MASTER:
             filas = cruzar_variantes(filas, leer_publicaciones(ruta_pub))["pendientes"]
         if not filas and not titulos_por_corregir:
             raise HTTPException(

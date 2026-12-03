@@ -1,0 +1,122 @@
+# Master VAZLO — Publicaciones masivas (`master_vazlo`)
+
+> Leer completo antes de tocar `_leer_master_vazlo`, `_motor_vazlo`, `_titulo_vazlo`,
+> `_describir_vazlo`, `ALIAS_PRODUCTO_VAZLO` o la rama `master_vazlo` de
+> `generar_filas_con_reporte`. Regresión: `backend/scripts/test_publicaciones_vazlo.py`.
+
+## Pedido de Gaby (2026-12-03)
+
+> *"la pestaña que se usará es la de soporte (primera) el SKU es el columna G PRODUCTO, el
+> titulo lo que quiero es la F, E y lo mismo de siempre que es marca modelo cilindraje y
+> años. lo que quiero que vaya en descripción es todo eso pero aparte lo de la columna H
+> especificaciones de la columna I. quedaría pendiente por el momento solo el precio (por
+> lo pronto yo se lo agrego manualmente pero me gustaría que estuviera programado […]) y
+> fotografías quedaría pendiente"*
+
+## Decisiones de Mario
+
+| # | Decisión |
+|---|---|
+| 1 | Se lee **sólo la primera pestaña**. Gaby consolida ahí todos los productos. Las demás se ignoran. |
+| 2 | SKU = **columna G tal cual** (`5050`, `30-578`, `7708H-MX`). Sin prefijo `VAZLO-`. |
+| 3 | Años **como KG**: rango `inicio/fin` + 2 bloques balanceados, subdivididos si no caben. |
+| 4 | Stock **opcional**: si la columna está vacía en todo el archivo, `Cantidad` y la bodega VAZLO quedan vacías. Si trae algún dato, se valida igual que KG. |
+| 5 | Marca = `VAZLO` por default (editable en la UI). |
+| 6 | Columna K = **costo sin IVA en MXN** → `calcular_precio`. Vacía → Precio y Envío Gratis vacíos. |
+| 7 | Una descripción mayor a 32,000 caracteres se recorta por compatibilidades **completas** y se agrega "…y N compatibilidades más". |
+| 8 | Fotos pendientes: la columna J se ignora e Imagen1–10 quedan vacías. Sin dominio autorizado. |
+
+## Columnas (primera pestaña, ubicadas por encabezado)
+
+| Col | Encabezado | Uso | Obligatoria |
+|---|---|---|---|
+| A | MARCA | Armadora (título y descripción) | ✅ |
+| B | MODELO | Título y descripción | ✅ |
+| C | CILINDRAJE | Motor normalizado (ver abajo) | ✅ |
+| D | AÑOS | `AAAA-AAAA`; cualquier otro valor excluye la fila | ✅ |
+| E | POSICIÓN | Título; `-` o vacío se omite | ✅ |
+| F | LINEA | Producto: título, filtro y envío por línea | ✅ |
+| G | PRODUCTO | **SKU** (`5050.0` → `5050`) | ✅ |
+| H | DESCRIPCION | Nota por compatibilidad en la descripción | opcional |
+| I | Notas Esp | "Especificaciones:" del SKU (únicas) | opcional |
+| J | Link imagen | **Ignorada** (fotos pendientes) | — |
+| K | Precio | Costo sin IVA MXN | opcional |
+| L | Existencias | Stock | opcional |
+
+Si falta algún encabezado obligatorio → 400 con la lista. Si se elige otro proveedor y se sube
+este master → 400 "parece ser el master de VAZLO".
+
+## Normalización
+
+- **CILINDRAJE** (`_motor_vazlo`): `L4 2` → `L4 2.0L`; `V6 3.5` → `V6 3.5L`; `- -` → omitido;
+  `V6 -` → `V6`; `- 2.5` → `2.5L`; `- ELECTRIC…` → `Eléctrico`. Cualquier otro valor
+  (`R2 1.3` → `R2 1.3L`, `L 249CC-CID`) pasa sin inventar datos.
+- **Duplicados**: misma (marca, modelo, motor, posición, línea, años) en el mismo SKU = una sola
+  publicación. Si sólo cambia H (`AUT.` / `STD.`), las notas se juntan en la descripción.
+- Un SKU puede tener varias LINEA (11 en SOPORTE). La línea del título y del filtro sale de
+  **cada compatibilidad**, igual que en CAUPLAS.
+
+## Título (máximo 60, nunca se recorta)
+
+Cascada de `_titulo_vazlo`:
+1. `LINEA POSICIÓN para MARCA MODELO MOTOR AÑOS`
+2. sin MARCA
+3. con `ALIAS_PRODUCTO_VAZLO` (p. ej. `SOPORTE DE FLECHA CARDAN` → `Soporte Cardan`)
+
+Nunca se cortan posición, modelo, motor ni años. Lo que no cabe va a la hoja
+**Títulos por corregir** con la fila completa. Años: `_variantes_master(..., titular=_titulo_vazlo)`,
+el mismo reparto que KG (`1998/2002`, `1998 1999 2000`, `2001 2002`).
+
+⬜ Los alias son una propuesta técnica: **falta que Gaby los valide**.
+
+## Descripción
+
+```
+LINEA(s)
+Número de parte: SKU
+Especificaciones:            <- columna I, únicas
+Compatibilidades:
+HONDA ACCORD L4 2.3L 1998-2002 DER. — AUT. / STD.   <- H al final
+…y N compatibilidades más    <- sólo si excede 32,000
+<descripción base de Gaby>
+```
+
+## Precio y stock
+
+- K se interpreta como costo sin IVA: `precio = costo × 1.16 × (1+utilidad) / (1−13%)` más el
+  envío por línea cuando exista. Envío Gratis se deriva del precio (regla común ≥ $299).
+- K vacía en todo el archivo → sin errores, Precio vacío. Si K trae datos, un SKU con precio
+  vacío, inválido o distinto entre filas **se publica sin precio** y se reporta.
+- L vacía en todo el archivo → `stock=None` (Cantidad y VAZLO vacías, otras bodegas en 0).
+  Si L trae datos → validación estricta KG: vacío/texto/negativo/decimal/inconsistente excluye el SKU.
+
+## Cruce con Publicaciones ML
+
+Exacto `SKU + título normalizado`, como KG (sin metadato de compatibilidad → lookup O(1)).
+Las publicaciones vivas de VAZLO usan `VAZLO-30-578&30-578`; al partir por `&` la parte
+`30-578` coincide con la columna G.
+
+## Línea base (archivo real `MASTER VAZLO.xlsx`, pestaña SOPORTE, 2026-12-03)
+
+| | |
+|---|---|
+| Filas | 37,131 |
+| SKU | 5,089 |
+| Compatibilidades válidas | 35,636 (1,495 duplicadas que sólo cambian H) |
+| Publicaciones | **128,433** |
+| Títulos por corregir | 8,281 |
+| Descripción más larga | 21,196 caracteres |
+| Generar el xlsx completo | ~25 s, **~1.05 GB de memoria pico**, 15 MB |
+
+## ⚠️ Riesgos conocidos
+
+- **Volumen/memoria:** el libro completo pide ~1 GB porque `escribir_xlsx` usa openpyxl en modo
+  normal. Se recomienda generar **por línea** (el filtro de Producto ya existe). Si Railway
+  se queda corto, el paso siguiente es pasar `escribir_xlsx` a `write_only` (afecta a todos los
+  proveedores, va en un cambio aparte).
+- **SKU sin prefijo:** en el Módulo 1, el paso 1 del matcher acepta coincidencias parciales del
+  código. Un SKU corto (`5050`) publicado sin `VAZLO-` podría cruzar con la factura equivocada.
+  Decisión de Mario: publicar tal cual; vigilarlo.
+- Si Gaby consolida las otras pestañas en la primera: AMORTIGUADORES, SUSPENSION y CUBREPOLVO
+  suben el total a ~370k publicaciones y hay SKU con descripciones de hasta 195k caracteres
+  (se recortan con "…y N más").

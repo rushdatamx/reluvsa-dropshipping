@@ -1,0 +1,217 @@
+"""Regresión del master VAZLO de Publicaciones Masivas.
+
+Contrato: docs/master-vazlo-publicaciones-masivas.md. Sólo se lee la PRIMERA
+pestaña; SKU = PRODUCTO tal cual; títulos LINEA + POSICIÓN + vehículo con el
+reparto de años de KG; Precio (K) y Existencias (L) opcionales.
+"""
+import os
+import sys
+import tempfile
+
+import openpyxl
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+
+from services.generador_plantilla import (COLUMNAS, MAX_DESCRIPCION, ConfiguracionProveedor,
+                                          escribir_xlsx, generar_filas_con_reporte)
+from services.parser_catalogo import _motor_vazlo, cruzar_variantes, leer_catalogo_detallado
+from services.perfiles_catalogo import perfil_de, proveedores_soportados
+from services.precio_publicacion import calcular_precio
+
+OK = 0
+
+
+def check(nombre, cond):
+    global OK
+    if not cond:
+        print(f"FALLA: {nombre}")
+        sys.exit(1)
+    OK += 1
+    print(f"ok  {nombre}")
+
+
+HEADERS = ["MARCA", "MODELO", "CILINDRAJE", "AÑOS", "POSICIÓN", "LINEA", "PRODUCTO",
+           "DESCRIPCION", "Notas Esp", "Link imagen", "Precio", "Existencias"]
+
+
+def libro(filas, headers=HEADERS, otra_hoja=True):
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "SOPORTE"
+    ws.append(headers)
+    for f in filas:
+        ws.append(f)
+    if otra_hoja:
+        otra = wb.create_sheet("SUSPENSION")
+        otra.append(HEADERS[:8])
+        otra.append(["FORD", "FIESTA", "L4 1.6", "2010-2012", "DEL.", "HORQUILLA", "NO-LEER", None])
+    tmp = tempfile.NamedTemporaryFile(suffix=".xlsx", delete=False)
+    tmp.close()
+    wb.save(tmp.name)
+    return tmp.name
+
+
+def leer(filas, **kw):
+    ruta = libro(filas, **kw)
+    try:
+        return leer_catalogo_detallado(ruta, perfil_de("VAZLO"))
+    finally:
+        os.unlink(ruta)
+
+
+check("VAZLO es proveedor soportado", "VAZLO" in proveedores_soportados())
+check("marca por default VAZLO", perfil_de("VAZLO").marca_ml == "VAZLO")
+
+# --- motor ---------------------------------------------------------------
+check("motor L4 2 -> L4 2.0L", _motor_vazlo("L4 2") == "L4 2.0L")
+check("motor V6 3.5 -> V6 3.5L", _motor_vazlo("V6 3.5") == "V6 3.5L")
+check("motor '- -' se omite", _motor_vazlo("- -") == "")
+check("motor 'V6 -' -> V6", _motor_vazlo("V6 -") == "V6")
+check("motor '- 2.5' -> 2.5L", _motor_vazlo("- 2.5") == "2.5L")
+check("motor eléctrico", _motor_vazlo("- ELECTRIC/HYDROGEN") == "Eléctrico")
+check("motor raro pasa tal cual", _motor_vazlo("L 249CC-CID") == "L 249CC-CID")
+
+# --- lectura básica (precio/stock vacíos, como viene hoy el master) --------
+lectura = leer([
+    ["ACURA", "CL", "L4 2.2", "1997-1997", "DEL. DER.", "BASE DE AMORTIGUADOR", 5050, "KIT", None, None, None, None],
+    ["HONDA", "ACCORD", "L4 2.3", "1998-2002", "DER.", "SOPORTE DE TRANSMISION", "7708H-MX", "AUT.", "ESPEC-1", None, None, None],
+    ["HONDA", "ACCORD", "L4 2.3", "1998-2002", "DER.", "SOPORTE DE TRANSMISION", "7708H-MX", "STD.", "ESPEC-2", None, None, None],
+    ["HONDA", "ACCORD", "- -", "---", "DER.", "SOPORTE DE TRANSMISION", "7708H-MX", None, None, None, None, None],
+    ["HONDA", "ACCORD", "- -", "TODOS-TODOS", "-", "SOPORTE DE MOTOR", "7708H-MX", None, None, None, None, None],
+    ["HONDA", "CIVIC", "L4 1.8", "2006-2006", "-", "SOPORTE DE MOTOR", "7708H-MX", None, None, None, None, None],
+])
+check("formato master_vazlo", lectura.formato == "master_vazlo")
+check("sólo la primera pestaña", all(p["clave"] != "NO-LEER" for p in lectura.piezas) and lectura.filas_master == 6)
+claves = {p["clave"] for p in lectura.piezas}
+check("SKU entero sin .0 y SKU texto intacto", claves == {"5050", "7708H-MX"})
+check("años inválidos excluidos con motivo",
+      sum(1 for e in lectura.errores if e["motivo"] == "Años de compatibilidad inválidos") == 2)
+check("duplicado que sólo cambia H se colapsa", lectura.duplicados_descartados == 1)
+honda = next(p for p in lectura.piezas if p["clave"] == "7708H-MX")
+check("notas H acumuladas en la compatibilidad", honda["compatibilidades"][0]["notas"] == ["AUT.", "STD."])
+check("especificaciones I únicas", honda["especificaciones"] == ["ESPEC-1", "ESPEC-2"])
+check("SKU con 2 LINEA conserva ambas", honda["lineas"] == ["SOPORTE DE TRANSMISION", "SOPORTE DE MOTOR"])
+check("precio ausente -> costo None, sin error de precio",
+      all(p["costo"] is None for p in lectura.piezas) and not lectura.precio_presente
+      and not any("Precio" in e["motivo"] for e in lectura.errores))
+check("stock ausente -> None", all(p["stock"] is None for p in lectura.piezas))
+
+config = ConfiguracionProveedor(codigo_bodega="VAZLO", marca="VAZLO", descripcion_base="GARANTIA FIJA")
+filas, reporte = generar_filas_con_reporte(lectura.piezas, config)
+acura = [f for f in filas if f.sku == "5050"]
+check("un solo año -> una publicación", len(acura) == 1)
+civic = [f for f in filas if "CIVIC" in f.titulo]
+check("posición '-' se omite y la línea sale de la compatibilidad",
+      len(civic) == 1 and civic[0].titulo == "SOPORTE DE MOTOR para HONDA CIVIC L4 1.8L 2006"
+      and civic[0].linea == "SOPORTE DE MOTOR")
+check("título completo con posición y marca",
+      acura[0].titulo == "BASE DE AMORTIGUADOR DEL. DER. para ACURA CL L4 2.2L 1997")
+hon = [f for f in filas if f.sku == "7708H-MX"]
+titulos = [f.titulo for f in hon]
+check("rango -> rango inicio/fin + bloques", titulos[0].endswith("1998/2002") and len(hon) == 4
+      and titulos[1].endswith("1998 1999 2000") and titulos[2].endswith("2001 2002"))
+check("todos los títulos <= 60", all(len(f.titulo) <= 60 for f in filas))
+desc = hon[0].descripcion
+check("descripción: líneas, número de parte, especificaciones, compatibilidad con H y base",
+      desc.startswith("SOPORTE DE TRANSMISION / SOPORTE DE MOTOR") and "Número de parte: 7708H-MX" in desc
+      and "Especificaciones:\nESPEC-1\nESPEC-2" in desc
+      and "HONDA ACCORD L4 2.3L 1998-2002 DER. — AUT. / STD." in desc and desc.endswith("GARANTIA FIJA"))
+check("precio vacío y stock vacío en las filas", all(f.precio is None and f.stock is None for f in filas))
+check("cruce exacto SKU+título (sin metadato de compatibilidad)",
+      all(not f.compatibilidad for f in filas)
+      and len(cruzar_variantes(filas, {("7708H-MX", titulos[0].lower())})["existentes"]) == 1)
+
+# --- cascada del título: sin marca, luego alias; imposible -> por corregir --
+from services.generador_plantilla import _titulo_vazlo
+silverado = {"armadora": "CHEVROLET", "modelo": "SILVERADO 1500", "motor": "V8 5.3L", "posicion": "DER."}
+check("sin marca cuando no cabe",
+      _titulo_vazlo("SOPORTE DE TRANSMISION", silverado, "2010") ==
+      "SOPORTE DE TRANSMISION DER. para SILVERADO 1500 V8 5.3L 2010")
+check("alias de línea como último recurso",
+      _titulo_vazlo("SOPORTE DE FLECHA CARDAN", dict(silverado, posicion="CENTRAL"), "2010/2013") ==
+      "Soporte Cardan CENTRAL para SILVERADO 1500 V8 5.3L 2010/2013")
+largo = leer([
+    ["MERCEDES BENZ", "CLASE ML320 CDI 4MATIC BLUETEC EDITION", "V6 3.0", "2007-2009", "FRONT. INF. DER.",
+     "SOPORTE DE FLECHA CARDAN", "X2", None, None, None, None, None],
+], otra_hoja=False)
+f_largo, rep_largo = generar_filas_con_reporte(largo.piezas, config)
+pendientes = [e for e in rep_largo["exclusiones"] if e["motivo"] == "Título excede 60 caracteres"]
+check("título imposible va a 'Títulos por corregir'", pendientes and not f_largo
+      and all(e["fila_publicacion"] for e in pendientes))
+check("modelo y años nunca se recortan en el candidato",
+      all("CLASE ML320 CDI 4MATIC BLUETEC EDITION" in e["titulo_candidato"] for e in pendientes))
+
+# --- descripción enorme se recorta por compatibilidades completas ----------
+enormes = [["CHEVROLET", f"MOD {i:04d}", "V8 5.3", "2000-2001", "DEL.",
+            "SOPORTE DE MOTOR", "BIG", "NOTA " * 20, None, None, None, None] for i in range(600)]
+big = leer(enormes, otra_hoja=False)
+f_big, _ = generar_filas_con_reporte(big.piezas, config)
+d = f_big[0].descripcion
+check("descripción <= límite", len(d) <= MAX_DESCRIPCION)
+check("descripción avisa cuántas faltan", "compatibilidades más" in d and d.endswith("GARANTIA FIJA"))
+check("descripción corta por líneas completas",
+      all(l.startswith("CHEVROLET MOD ") for l in d.split("Compatibilidades:\n")[1].split("\n…")[0].split("\n")))
+
+# --- precio y stock presentes ---------------------------------------------
+con_datos = leer([
+    ["FORD", "FOCUS", "L4 2", "2010-2010", "DEL.", "SOPORTE DE MOTOR", "P100", None, None, None, 100, 5],
+    ["FORD", "FIESTA", "L4 1.6", "2011-2011", "DEL.", "SOPORTE DE MOTOR", "P100", None, None, None, 100, 5],
+    ["FORD", "FOCUS", "L4 2", "2010-2010", "DEL.", "SOPORTE DE MOTOR", "PINC", None, None, None, 100, 3],
+    ["FORD", "FIESTA", "L4 1.6", "2011-2011", "DEL.", "SOPORTE DE MOTOR", "PINC", None, None, None, 150, 3],
+    ["FORD", "FOCUS", "L4 2", "2010-2010", "DEL.", "SOPORTE DE MOTOR", "SABC", None, None, None, 100, "abc"],
+    ["FORD", "FOCUS", "L4 2", "2010-2010", "DEL.", "SOPORTE DE MOTOR", "PVAC", None, None, None, None, 2],
+], otra_hoja=False)
+por = {p["clave"]: p for p in con_datos.piezas}
+check("precio K = costo sin IVA", por["P100"]["costo"] == 100)
+check("precio inconsistente -> None y reportado", por["PINC"]["costo"] is None
+      and any(e["clave"] == "PINC" and "inconsistente" in e["motivo"] for e in con_datos.errores))
+check("precio vacío en un SKU -> se publica sin precio", por["PVAC"]["costo"] is None
+      and any(e["clave"] == "PVAC" and "vacío" in e["motivo"] for e in con_datos.errores))
+check("stock inválido excluye el SKU", "SABC" not in por
+      and any(e["clave"] == "SABC" and "Stock" in e["motivo"] for e in con_datos.errores))
+check("stock válido se conserva", por["P100"]["stock"] == 5)
+f_datos, _ = generar_filas_con_reporte(con_datos.piezas, config)
+p100 = next(f for f in f_datos if f.sku == "P100")
+check("precio = calcular_precio(100)", p100.precio == calcular_precio(100, "SOPORTE DE MOTOR"))
+
+# --- XLSX -----------------------------------------------------------------
+check("38 columnas intactas", len(COLUMNAS) == 38 and COLUMNAS[35] == "VAZLO")
+out = tempfile.NamedTemporaryFile(suffix=".xlsx", delete=False); out.close()
+pvac = next(f for f in f_datos if f.sku == "PVAC")
+sin_stock = acura[0]
+escribir_xlsx([p100, pvac, sin_stock], config, out.name,
+              titulos_por_corregir=pendientes)
+wb = openpyxl.load_workbook(out.name, data_only=True); os.unlink(out.name)
+ws = wb["Publicaciones"]
+idx = {n: i + 1 for i, n in enumerate(COLUMNAS)}
+check("SKU tal cual en la plantilla", ws.cell(4, idx["SKU"]).value == "5050")
+check("Marca VAZLO", ws.cell(2, idx["Marca"]).value == "VAZLO")
+check("precio < 299 -> Envío Gratis No", ws.cell(2, idx["Envio Gratis(si,no)"]).value == ("No" if p100.precio < 299 else "Si"))
+check("stock en Cantidad y bodega VAZLO", ws.cell(2, idx["Cantidad"]).value == 5 and ws.cell(2, idx["VAZLO"]).value == 5)
+check("precio vacío -> Precio y Envío Gratis vacíos",
+      ws.cell(3, idx["Precio"]).value is None and ws.cell(3, idx["Envio Gratis(si,no)"]).value is None)
+check("stock vacío -> Cantidad y VAZLO vacías, otras bodegas en 0",
+      ws.cell(4, idx["Cantidad"]).value is None and ws.cell(4, idx["VAZLO"]).value is None
+      and all(ws.cell(4, idx[b]).value == 0 for b in ("AG", "CAUPLAS", "KG", "KIM", "MATRIZ", "GONHER", "DIFIRSA")))
+check("imágenes vacías", all(ws.cell(r, idx[f"Imagen{i}"]).value is None for r in (2, 3, 4) for i in range(1, 11)))
+check("hoja 'Títulos por corregir' con las filas largas",
+      "Títulos por corregir" in wb.sheetnames and wb["Títulos por corregir"].max_row == 1 + len(pendientes))
+
+# --- encabezados faltantes ------------------------------------------------
+try:
+    leer([["X"] * 7], headers=["MARCA", "MODELO", "AÑOS", "LINEA", "PRODUCTO", "A", "B"], otra_hoja=False)
+    check("encabezados faltantes -> ValueError", False)
+except ValueError as exc:
+    check("encabezados faltantes -> ValueError", "CILINDRAJE" in str(exc) and "POSICIÓN" in str(exc))
+
+# --- candado: master VAZLO subido como otro proveedor ---------------------
+ruta = libro([["FORD", "FOCUS", "L4 2", "2010-2010", "DEL.", "SOPORTE DE MOTOR", "P1"] + [None] * 5])
+try:
+    leer_catalogo_detallado(ruta, perfil_de("KG"))
+    check("master VAZLO con proveedor KG -> mensaje claro", False)
+except ValueError as exc:
+    check("master VAZLO con proveedor KG -> mensaje claro", "VAZLO" in str(exc))
+finally:
+    os.unlink(ruta)
+
+print(f"\n{OK}/{OK} OK")

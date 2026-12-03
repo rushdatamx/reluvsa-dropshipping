@@ -64,7 +64,7 @@ def guardar(wb):
 
 print("\n=== 1. PERFIL Y DETECCIÓN ===")
 check("proveedores actuales incluyen DIFIRSA",
-      proveedores_soportados() == ["AG", "CAUPLAS", "DIFIRSA", "GONHER", "KG", "KIM"])
+      proveedores_soportados() == ["AG", "CAUPLAS", "DIFIRSA", "GONHER", "KG", "KIM", "VAZLO"])
 check("la marca predeterminada de CAUPLAS es editable desde CAUPLAS",
       perfil_de("CAUPLAS").marca_ml == "CAUPLAS")
 check("CAUPLAS sólo autoriza fotos de ImageKit",

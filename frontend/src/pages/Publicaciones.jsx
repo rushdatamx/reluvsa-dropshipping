@@ -204,7 +204,7 @@ export default function Publicaciones() {
           )}
 
           <Campo label={proveedor === 'AG' ? (tipoAg === 'kits' ? 'Catálogo de kits AG' : 'Catálogo de productos individuales AG') : 'Catálogo del proveedor'}
-                 hint={proveedor === 'AG' ? (tipoAg === 'kits' ? 'Combos por aplicaciones AG.xlsx; Código, Producto, Aplicación, años, Stock y Precio' : 'Master AG.xlsx; catálogo individual con equivalencias y compatibilidades') : 'El Excel con sus claves y precios'}>
+                 hint={proveedor === 'AG' ? (tipoAg === 'kits' ? 'Combos por aplicaciones AG.xlsx; Código, Producto, Aplicación, años, Stock y Precio' : 'Master AG.xlsx; catálogo individual con equivalencias y compatibilidades') : proveedor === 'VAZLO' ? 'MASTER VAZLO.xlsx; sólo la primera pestaña: Marca, Modelo, Cilindraje, Años, Posición, Línea, Producto (SKU), Descripción, Notas Esp, Precio y Existencias' : 'El Excel con sus claves y precios'}>
             <input type="file" accept=".xlsx" className="w-full text-sm mt-2"
                    onChange={(e) => setCatalogo(e.target.files?.[0] || null)} />
           </Campo>
@@ -324,6 +324,13 @@ export default function Publicaciones() {
             <div className="mb-3 p-3 bg-notion-bg rounded-lg text-xs text-notion-text-secondary">
               GONHER procesa únicamente la hoja de aplicaciones Gonher; la hoja GC no se procesa.
               El stock y las imágenes se completan manualmente después de generar la plantilla.
+            </div>
+          )}
+          {analisis.formato === 'master_vazlo' && (
+            <div className="mb-3 p-3 bg-notion-bg rounded-lg text-xs text-notion-text-secondary">
+              VAZLO procesa sólo la primera pestaña del master. Precio (K) y Existencias (L) son
+              opcionales: si vienen vacías, Precio y Cantidad quedan vacíos para captura manual.
+              Las fotos se capturan a mano.
             </div>
           )}
           {analisis.formato === 'master_ag' && (
@@ -479,6 +486,9 @@ export default function Publicaciones() {
             ) : analisis.formato === 'master_gonher' ? (
               <><strong>GONHER deja vacíos el stock y las imágenes.</strong> Se completan manualmente;
               la hoja GC no forma parte de este proceso.</>
+            ) : analisis.formato === 'master_vazlo' ? (
+              <><strong>VAZLO deja vacías las imágenes</strong> (y el stock y el precio si el master no los trae).
+              Se completan manualmente después de generar la plantilla.</>
             ) : (
               <><strong>Imagen 1–5 se conservan desde el catálogo cuando existan</strong> y sólo pasan si el dominio está autorizado, responden y miden al menos 1200×1200.
               Imagen 6–10 permanecen vacías.</>

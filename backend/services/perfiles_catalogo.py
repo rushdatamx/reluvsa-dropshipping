@@ -91,6 +91,19 @@ PERFILES: Dict[str, PerfilCatalogo] = {
         marca_ml="KeepOnGreen",
         dominios_imagenes=("kgmedia.mx",),
     ),
+    # VAZLO — 'MASTER VAZLO.xlsx'. Sólo la PRIMERA pestaña (decisión de Mario:
+    # Gaby consolida ahí todos los productos). Las columnas se ubican por
+    # encabezado en parser_catalogo._leer_master_vazlo; estos índices son el
+    # contrato físico documentado (A..L) y sirven para mensajes de error.
+    "VAZLO": PerfilCatalogo(
+        codigo_bodega="VAZLO", nombre_hoja=None, fila_header=1,
+        col_clave=6,             # G  'PRODUCTO' (el SKU)
+        col_linea=5,             # F  'LINEA'
+        col_aplicaciones=1,      # B  'MODELO'
+        col_precio_costo=10,     # K  'Precio' (costo sin IVA, MXN)
+        anclas_header=("marca", "modelo", "cilindraje", "anos", "posicion", "linea", "producto"),
+        marca_ml="VAZLO",
+    ),
     "DIFIRSA": PerfilCatalogo(
         codigo_bodega="DIFIRSA", nombre_hoja=None, fila_header=1,
         col_clave=7, col_linea=0, col_aplicaciones=1, col_precio_costo=16,
