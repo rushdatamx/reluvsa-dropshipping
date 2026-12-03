@@ -10,6 +10,9 @@
 >
 > ⚠️ **Antes de tocar `backend/services/matcher.py`, leer también
 > `docs/hallazgo-cruce-factura-venta.md`** (trae las hipótesis ya descartadas).
+>
+> 📄 El flujo especial de facturas DIFIRSA está documentado en
+> [`docs/difrisa-facturas.md`](difrisa-facturas.md).
 
 ---
 

@@ -15,6 +15,7 @@
 
 | Sesión | Tema | Estado hoy |
 |---|---|---|
+| [2026-12-03](#2026-12-03--vazlo-en-publicaciones-masivas) | Módulo 2: master VAZLO | ✅ Implementado y verificado localmente; sin commit |
 | [2026-10-19](#2026-10-19--difirsa-facturas-conciliación-por-referencia-y-reparto) | DIFIRSA: facturas y reparto de cantidades | ✅ Implementado; requiere despliegue |
 | [2026-10-15](#2026-10-15--argenparts-desglose-anual-de-publicaciones) | ARGENPARTS: desglose anual de publicaciones | ✅ Implementado y verificado localmente |
 | [2026-09-23](#2026-09-23--kims-en-publicaciones-masivas) | Módulo 2: master KIMS | ✅ Implementado y verificado |
@@ -3191,3 +3192,59 @@ recibir el bloqueo del checklist. Se procede bajo esa autorización, conservando
 la allowlist y todos los controles de sólo lectura. La revisión funcional confirmó
 cero hallazgos nuevos; el bloqueo literal queda registrado, sin presentarlo como
 veredicto APROBADO ni modificar las reglas del guardián.
+
+## 2026-11-18 — Filtro de devoluciones entregadas al vendedor
+
+El listado y sus contadores comparten el filtro por tramo de retorno entregado a
+`seller_address`. Los casos mixtos aparecen también en En camino. Las pruebas
+del endpoint cubren formatos actuales y legacy, destinos excluidos, y la
+combinación con Cuenta y Sin revisar. La compilación de frontend pasó.
+
+Railway confirmó el nuevo valor antes de publicar el selector en Vercel.
+Se verificaron el valor y la etiqueta en los archivos servidos por Vercel.
+La comprobación visual con el folio de Gaby requiere una sesión de administrador.
+
+## 2026-12-03 — VAZLO en Publicaciones masivas
+
+**Pedido de Gaby:** usar Publicaciones masivas con `MASTER VAZLO.xlsx`. Pestaña de trabajo = la
+primera (SOPORTE); SKU = G; título = F + E + marca, modelo, cilindraje y años; descripción con
+H y I; precio programado pero hoy lo captura ella; fotos pendientes.
+
+**Diagnóstico del archivo:**
+- 4 pestañas con A–G idénticas (SOPORTE 37,131 · SUSPENSION 43,850 · AMORTIGUADORES 57,787 ·
+  CUBREPOLVO 7,813 filas). Solo SOPORTE trae J–L, y vacías.
+- La mitad de los SKU son enteros.
+- CILINDRAJE sucio (`- -` en el 90% de SUSPENSION, `V6 -`, `- ELECTRIC`, `L 249CC-CID`).
+- 14 filas con años `---` / `TODOS-TODOS`, fuera de SOPORTE.
+- Las 4 pestañas suman 107,900 compatibilidades únicas.
+- En el Módulo 1, las ventas vivas de VAZLO usan SKU `VAZLO-30-578&30-578`.
+
+**Decisiones de Mario:** sólo la primera pestaña; SKU de G tal cual; años como KG; stock opcional
+(vacío = captura manual); marca VAZLO; K = costo sin IVA MXN; descripción recortada por
+compatibilidades completas al pasar 32,000 caracteres; fotos pendientes.
+
+**Implementación:**
+- `_leer_master_vazlo` y `_motor_vazlo` en `parser_catalogo.py`, más un candado: si se sube el
+  master VAZLO con otro proveedor, sale un mensaje claro.
+- `_titulo_vazlo`, `ALIAS_PRODUCTO_VAZLO` y `_describir_vazlo` en `generador_plantilla.py`.
+- `_variantes_master` aceptó un `titular` opcional; KG queda igual.
+- En el router: constantes `FORMATOS_MASTER` y `FORMATOS_PRODUCTO_POR_COMPAT`, que reemplazan
+  4 literales repetidos.
+- En el frontend: hint del catálogo y nota de VAZLO.
+
+**Verificación:**
+- `test_publicaciones_vazlo.py` 51/51.
+- masivas 88, cauplas 39, kims 23, ag 31, gonher 24 y difrisa siguen en verde. Autozur 124
+  necesita `PYTHONPATH=.`, preexistente.
+- Contra el archivo real: 5,089 SKU, 35,636 compatibilidades (1,495 duplicadas que sólo cambian
+  H), **128,433 publicaciones**, 8,281 por corregir, título máximo 60, descripción máxima 21,196.
+- Generar el libro completo tarda ~25 s con **~1.05 GB de memoria pico**.
+- Flujo HTTP (TestClient) analizar → generar filtrado por línea: 200, Precio, Cantidad y VAZLO
+  vacíos, Marca VAZLO.
+- Build del frontend limpio.
+
+**Pendiente:**
+- Que Gaby valide los alias de línea.
+- Definir de dónde salen las fotos.
+- Si Railway no aguanta ~1 GB, pasar `escribir_xlsx` a `write_only` en un cambio aparte.
+- Vigilar el riesgo del SKU sin prefijo en el matcher del Módulo 1.

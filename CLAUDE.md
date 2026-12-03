@@ -63,6 +63,8 @@ Venta Mercado Libre  →  Envío de colecta  →  Factura del proveedor
 
 **Excepción DIFIRSA (2026-10):** la factura omite el prefijo `20000` de las referencias de venta que imprime. El uploader conserva XML y PDF, propone referencias vía OCR local y cruces sólo contra ventas de la cuenta secundaria cuyo depósito sea `Difirsa` o tengan un envío asignado a DIFIRSA. En Mercado Libre → cuenta secundaria, el admin asigna el depósito a DIFIRSA y sincroniza la cuenta. Gaby/admin revisa las referencias y asigna las unidades completas de cada concepto antes de confirmar. Equivalencias de SKU sólo se guardan al confirmar explícitamente; una misma venta no puede quedar confirmada en dos facturas. Ver `routers/facturas.py` y `services/ocr_difrisa.py`.
 
+Documentación técnica completa del flujo DIFIRSA: [`docs/difrisa-facturas.md`](docs/difrisa-facturas.md).
+
 ---
 
 ## 3. Reglas de Gaby (críticas — no asumir nada distinto)
@@ -542,7 +544,9 @@ Convenciones:
   sin aprobaciones; incluye marcas, motores y submodelos y respeta exclusiones.
   Años abreviados sólo con interpretación única en catálogo; sin ella, Sin coincidencia.
   Ignorar Y como conjunción, conservar el modelo real Y y nombres compuestos.
-  Sesiones con reglas anteriores deben reanalizarse (`reglas_suspension = 2`).
+  Suspensión procesa todas las filas válidas del archivo, sin filtro por palabras; los títulos
+  sin modelo o año utilizable quedan Sin coincidencia. Sesiones con reglas anteriores deben
+  reanalizarse (`reglas_suspension = 3`).
 
 ### 🔨 Tareas abiertas (menores, ordenadas por prioridad)
 
@@ -550,7 +554,7 @@ Convenciones:
 |---|---|---|
 | Media | **Módulo 2: costo de envío por línea** | Hoy el precio sale SIN envío (con aviso en la UI). Gaby debe dar peso/línea (~30 valores). Ver §9. |
 | Media | **Módulo 2: avisarle a Gaby lo del 13%** | ML lo cobra sobre el precio final; hoy ella publica con un método que le deja ~$15 corta por pieza. Ver §9. |
-| Media | **Módulo 2: perfiles de los otros 3 proveedores** | Ya existen KG y CAUPLAS. Faltan KIM, AG y VAZLO; pedir el archivo tal cual primero. |
+| Media | **Módulo 2: VAZLO — validar con Gaby** | Implementado localmente (`master_vazlo`). Falta: validar los alias de línea, decidir dónde van las fotos y vigilar la memoria (~1 GB al generar las 128k filas). Ver `docs/master-vazlo-publicaciones-masivas.md`. |
 | Baja | Rotar la password del admin `gaby@reluvsa.com` | Higiene, pendiente desde junio. |
 | Baja | Avisar por escrito al cliente | La app de ML debe quedarse en "Sin acceso" en *Publicación y sincronización* del DevCenter. |
 | Baja | UI `/mercadolibre`: columna "Procesada" | Muestra ✅ para notificaciones **descartadas** — se lee al revés. Cambiar por la etiqueta "descartada". |
@@ -722,6 +726,10 @@ las 36 columnas anteriores. Contrato en `docs/master-gonher-publicaciones-masiva
 
 **ARGENPARTS:** formato `master_ag`, código `AG`, mostrado como ARGENPARTS. El master vigente
 es `Combos por aplicaciones AG.xlsx`; conserva compatibilidad con `Master AG.xlsx` legado.
+En Publicaciones masivas se elige entre **Kits AG** (combos) y **Productos individuales AG**
+(master legado); ambas opciones requieren `FOTOS AG.xlsx` y envían la selección en análisis
+y generación para rechazar el formato de catálogo equivocado. Las llamadas antiguas que no
+envían selección conservan autodetección. Contrato en `docs/master-ag-publicaciones-masivas.md`.
 Consolida componentes, aplicaciones, costo y stock por SKU; los combos generan títulos sin
 posición y cruzan fotos sólo por código completo desde FOTOS AG.xlsx. Las URLs sólo salen
 desde `apimagenes.s3.amazonaws.com` tras la validación común. Contrato en
@@ -732,7 +740,19 @@ desde `apimagenes.s3.amazonaws.com` tras la validación común. Contrato en
 calculada completa, incluido el candidato largo editable en `Titulo`, fotos y stock. Incluye
 sólo títulos que siguen sobre 60 caracteres después de la cascada actual. La hoja puede estar
 vacía; `Publicaciones` sólo admite títulos de hasta 60. Las otras exclusiones conservan su
-motivo original. VAZLO no es perfil activo. Contrato en `docs/modulo2-publicaciones-masivas.md`.
+motivo original. VAZLO y DIFIRSA también la llevan. Contrato en `docs/modulo2-publicaciones-masivas.md`.
+
+**VAZLO:** formato `master_vazlo`, código y marca `VAZLO`. Lee **sólo la primera pestaña**
+de `MASTER VAZLO.xlsx` y ubica las columnas por encabezado. SKU = PRODUCTO (G) tal cual,
+sin prefijo y sin `.0`. Título = LINEA + POSICIÓN + `para` + MARCA MODELO CILINDRAJE años, con
+cascada sin marca y luego `ALIAS_PRODUCTO_VAZLO`, y el reparto de años de KG
+(`_variantes_master(..., titular=_titulo_vazlo)`). Descripción: líneas, número de parte,
+I como especificaciones y cada compatibilidad con su H, con tope de 32,000 caracteres
+(se recorta por compatibilidades completas con "…y N más"). K = costo sin IVA MXN y L = stock son
+**opcionales**: si vienen vacías en todo el archivo, Precio, Cantidad y bodega VAZLO quedan
+vacíos. Si traen datos, el stock se valida igual que KG. Fotos pendientes: J se ignora.
+Línea base: 37,131 filas, 5,089 SKU, 128,433 publicaciones, 8,281 por corregir. Contrato en
+`docs/master-vazlo-publicaciones-masivas.md`; regresión `test_publicaciones_vazlo.py`.
 
 ### Regla operativa nueva — GONHER
 
@@ -788,12 +808,9 @@ es la **LÍNEA de producto**, no el precio ni el peso: el catálogo **no trae pe
 dimensiones**, tiene que darlo Gaby (~30 valores). ❌ **Se descartó estimarlo** con la columna
 AA del reporte de ML: esos datos son de llantas y sensores, no de KG.
 
-⬜ **Otros pendientes:** ya hay perfiles de **KG, CAUPLAS, KIM y AG** (VAZLO da 400 con
-mensaje claro); KG copia Imagen 1–5, KIMS conserva FOTO 1–4 y CAUPLAS cruza su CSV obligatorio
+⬜ **Otros pendientes:** ya hay perfiles de **KG, CAUPLAS, KIM, AG, GONHER, DIFIRSA y VAZLO**; KG copia Imagen 1–5, KIMS conserva FOTO 1–4 y CAUPLAS cruza su CSV obligatorio
 de ImageKit hasta Imagen 1–10; el legado las deja vacías; la **categoría de ML** se teclea y
 aplica a todo el archivo.
-
-**Otros pendientes menores:** logo real de RELUVSA (hoy es un placeholder de texto).
 
 **Otros pendientes menores:** logo real de RELUVSA (hoy es un placeholder de texto).
 
@@ -838,6 +855,7 @@ aplica a todo el archivo.
 | `docs/master-cauplas-publicaciones-masivas.md` | ⭐ Antes de tocar cualquier parte del master CAUPLAS en Publicaciones Masivas |
 | `docs/master-kims-publicaciones-masivas.md` | ⭐ Antes de tocar cualquier parte del master KIMS en Publicaciones Masivas |
 | `docs/master-gonher-publicaciones-masivas.md` | ⭐ Antes de tocar cualquier parte del master GONHER en Publicaciones Masivas |
+| `docs/master-vazlo-publicaciones-masivas.md` | ⭐ Antes de tocar cualquier parte del master VAZLO en Publicaciones Masivas |
 | `docs/hallazgo-cruce-factura-venta.md` | Las 3 hipótesis descartadas del cruce |
 | `docs/limpieza-cruces-falsos-persistidos.md` | El método para corregir cruces persistidos |
 | `docs/correccion-cruces-num-venta-kim.md` | Los 110 cruces corregidos con el # del PDF |
