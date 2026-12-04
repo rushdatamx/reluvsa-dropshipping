@@ -84,6 +84,30 @@ class MLNoConfigurado(MLError):
     """Faltan ML_CLIENT_ID / ML_CLIENT_SECRET en el entorno."""
 
 
+class MLRecursoNoAutorizado(MLError):
+    """401 por permiso negado sobre UN recurso concreto, con el token vigente.
+
+    ML responde ``unauthorized_request_error`` / "You are not authorized to obtain
+    claim N" (p. ej. /returns de un reclamo cancel_sale). Refrescar el token NO lo
+    arregla: hacerlo quemaba un POST /oauth/token en cada reintento (~300/día,
+    hallazgo H1 de 2026-12-04, docs/flujo-datos-api-devoluciones.md).
+    """
+
+
+def _es_permiso_negado(resp: httpx.Response) -> bool:
+    """True sólo ante el 401 de permiso por recurso; cualquier otro 401 refresca."""
+    if resp.status_code != 401:
+        return False
+    try:
+        body = resp.json()
+    except ValueError:
+        return False
+    if not isinstance(body, dict):
+        return False
+    mensaje = str(body.get("message") or "").lower()
+    return body.get("error") == "unauthorized_request_error" and "not authorized" in mensaje
+
+
 def _client_id(cuenta_ml: str = "principal") -> str:
     cuenta_ml = _cuenta(cuenta_ml)
     nombre = "ML_CLIENT_ID" if cuenta_ml == "principal" else "ML_SECUNDARIA_CLIENT_ID"
@@ -358,6 +382,8 @@ def get(path: str, params: Optional[dict] = None, headers: Optional[dict] = None
     hdrs["Authorization"] = f"Bearer {access}"
     resp = _request("GET", API_BASE + path, params=params, headers=hdrs)
 
+    if _es_permiso_negado(resp):
+        raise MLRecursoNoAutorizado(f"GET {path} respondió 401 (permiso negado sobre el recurso)")
     if resp.status_code == 401:
         access = _refrescar(access, cuenta_ml)
         hdrs["Authorization"] = f"Bearer {access}"
@@ -375,6 +401,8 @@ def get_opcional(path: str, params: Optional[dict] = None, headers: Optional[dic
     hdrs["Authorization"] = f"Bearer {access}"
     resp = _request("GET", API_BASE + path, params=params, headers=hdrs)
 
+    if _es_permiso_negado(resp):
+        raise MLRecursoNoAutorizado(f"GET {path} respondió 401 (permiso negado sobre el recurso)")
     if resp.status_code == 401:
         access = _refrescar(access, cuenta_ml)
         hdrs["Authorization"] = f"Bearer {access}"

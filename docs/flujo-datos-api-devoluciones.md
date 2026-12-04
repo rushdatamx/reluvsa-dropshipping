@@ -135,7 +135,7 @@ Latencias promedio: de 40 ms (motivos) a 280 ms (detail).
 
 ## 7. Hallazgos (sin corregir; Mario decide)
 
-**H1 — 🔴 12 reclamos atorados que queman un refresh de token en cada reintento.**
+**H1 — ✅ CORREGIDO 2026-12-04 (ver al final de H1). 12 reclamos atorados que quemaban un refresh de token en cada reintento.**
 - Desde el **2026-11-13 17:45 UTC**, 12 reclamos de la cuenta **principal** responden
   **401** en `/v2/claims/{id}/returns`. Tienen 30 avisos `procesada=0`, recibidos entre
   el 13 y el 28 de noviembre.
@@ -155,6 +155,17 @@ Latencias promedio: de 40 ms (motivos) a 280 ms (detail).
   devolución, y renovar el token no lo arregla nunca. El GET se hizo con
   `ml_client._request` directo y el token guardado, **sin pasar por la rama de refresh**, y
   el log confirma **cero POST** a partir de esa llamada.
+- **Patrón (12 GET a `/v1/claims/{id}`, también autorizados):** los 12 son `type=cancel_sale`,
+  `claim_version=1.0`, `resource=shipment`, players `sender`/`receiver`, `stage=none` y
+  cerrados en segundos. Todos son de MATRIZ (cross_docking) en la principal; 8 de ellos son
+  el SKU `96144735-G`. **No son devoluciones**: son ventas que canceló el vendedor. En
+  `ventas_ml` 11 siguen como "Pagado" (pendiente de revisar con Gaby).
+- **Corrección:** `sync_devoluciones.TIPOS_SIN_DEVOLUCION = {"cancel_sale"}` ya no pide
+  `/returns`. `ml_client._es_permiso_negado` lanza `MLRecursoNoAutorizado` **sin
+  refrescar** el token; el resto de los 401 conserva el refresh. En `sync_devoluciones`,
+  un permiso negado en `/returns` cuenta como devolución ausente, pero un `raw_return`
+  previo sigue protegido. Las regresiones están en `test_devoluciones_e2e.py` y
+  `test_ml_client_solo_lectura.py`.
 
 **H2 — La fecha límite casi nunca llega.** Sólo **19 de 85** abiertos tienen
 `fecha_limite`; ningún cerrado la tiene. Las acciones del claim traen `due_date` vacío,

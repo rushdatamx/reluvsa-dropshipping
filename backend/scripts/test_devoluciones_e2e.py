@@ -229,6 +229,51 @@ try:
     sync_devoluciones._retry_at.clear()
     ml_client.get_opcional = fake_optional
     assert sync_devoluciones.procesar_pendientes()["procesados"] == 1
+    # H1 (2026-12-04): cancel_sale no tiene devolución → NO se pide /returns, queda como
+    # sin devolución y el aviso se confirma (antes: 401 → refresh → reintento eterno).
+    returns_pedidos = []
+    claims["201"] = {"id": 201, "resource": "shipment", "resource_id": 48379179527, "status": "closed",
+                     "type": "cancel_sale", "stage": "none", "last_updated": "2026-11-13T13:45:10.000-04:00",
+                     "players": [{"role": "complainant", "type": "sender"}, {"role": "respondent", "type": "receiver"}]}
+    claims["202"] = {"id": 202, "resource": "order", "resource_id": "order-1", "status": "closed",
+                     "type": "mediations", "last_updated": "2026-11-13T13:45:10.000-04:00"}
+    def opcional_h1(path, **kwargs):
+        if path.endswith("/returns"):
+            returns_pedidos.append(path)
+            if "/202/" in path:
+                raise ml_client.MLRecursoNoAutorizado("GET respondió 401 (permiso negado sobre el recurso)")
+        return fake_optional(path, **kwargs)
+    ml_client.get_opcional = opcional_h1
+    with get_db() as conn:
+        conn.execute("UPDATE ml_notificaciones SET procesada=1")
+        for cid in ("201", "202"):
+            conn.execute("INSERT INTO ml_notificaciones(topic,resource,recibido_en,procesada,cuenta_ml) VALUES ('post_purchase',?, 'now',0,'principal')",
+                         (f"/post-purchase/v1/claims/{cid}",))
+    sync_devoluciones._retry_at.clear()
+    assert sync_devoluciones.procesar_pendientes() == {"procesados": 2, "errores": 0}
+    assert not any("/201/" in p for p in returns_pedidos), returns_pedidos
+    with get_db() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM ml_notificaciones WHERE procesada=0").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM ml_postventa_sin_devolucion WHERE claim_id IN ('201','202')").fetchone()[0] == 2
+        assert conn.execute("SELECT COUNT(*) FROM ml_devoluciones WHERE claim_id IN ('201','202')").fetchone()[0] == 0
+    # Un raw_return previo NO se pierde si después ML niega el permiso: se reintenta.
+    def opcional_niega(path, **kwargs):
+        if path.endswith("/returns"):
+            raise ml_client.MLRecursoNoAutorizado("401")
+        return fake_optional(path, **kwargs)
+    ml_client.get_opcional = opcional_niega
+    with get_db() as conn:
+        previo = conn.execute("SELECT raw_return FROM ml_devoluciones WHERE claim_id='101'").fetchone()[0]
+    assert previo
+    try:
+        sync_devoluciones.procesar_reclamo("principal", "101")
+        raise AssertionError("Debe conservar el raw_return previo y reintentar")
+    except ml_client.MLError:
+        pass
+    with get_db() as conn:
+        assert conn.execute("SELECT raw_return FROM ml_devoluciones WHERE claim_id='101'").fetchone()[0] == previo
+    ml_client.get_opcional = fake_optional
+    print("✅ H1: cancel_sale sin /returns, permiso negado no reintenta para siempre, raw_return previo protegido")
     print("✅ historial: actores, zonas horarias, reaperturas, desconocidos, fechas inválidas, empates y conservación ante errores")
     print("✅ postventa: duplicados, reintento 403/429, reclamo sin devolución, cruce exacto, SKU múltiples, plazo, filtros, marcas, evidencia y permisos")
 finally:

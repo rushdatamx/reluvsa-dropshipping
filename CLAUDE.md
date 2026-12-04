@@ -520,7 +520,10 @@ Convenciones:
 
 ### 📍 PRÓXIMA SESIÓN: en qué está el proyecto
 
-- **Devoluciones: completa y desplegada en producción** (verificado 2026-12-04: el código de
+- **Devoluciones** — 📘 **antes de cualquier cambio leer `docs/devoluciones.md`** (guía interna).
+  H1 corregido 2026-12-04: `cancel_sale` no pide `/returns` y un 401 de permiso
+  (`unauthorized_request_error`) ya no refresca el token (`MLRecursoNoAutorizado`).
+  Estado previo: **completa y desplegada en producción** (verificado 2026-12-04: el código de
   `routers/devoluciones.py`, `services/sync_devoluciones.py` y `services/logistica_devoluciones.py`
   es idéntico en local y en Railway). Incluye logística (En camino por defecto, sin corte fijo,
   refresco cada seis horas; `b622d86`), iniciador de mediación (`68a5bed`) y el filtro
@@ -559,7 +562,6 @@ Convenciones:
 
 | Prioridad | Tarea | Detalle |
 |---|---|---|
-| **Alta** | **Devoluciones H1: 401 en `/returns` quema un refresh de token** | Desde 2026-11-13, 12 reclamos de la principal dan 401 en `/v2/claims/{id}/returns`; `ml_client` trata cada 401 como token vencido → ~300 `POST /oauth/token`/día (antes 8). Riesgo: desconectar la cuenta. Sin corregir, decide Mario. Ver `docs/flujo-datos-api-devoluciones.md` §7. |
 | Media | **Módulo 2: costo de envío por línea** | Hoy el precio sale SIN envío (con aviso en la UI). Gaby debe dar peso/línea (~30 valores). Ver §9. |
 | Media | **Módulo 2: avisarle a Gaby lo del 13%** | ML lo cobra sobre el precio final; hoy ella publica con un método que le deja ~$15 corta por pieza. Ver §9. |
 | Media | **Módulo 2: VAZLO — validar con Gaby** | Desplegado 2026-12-03 (`master_vazlo`, commits `6b17b8f`/`1448314`). Falta: primera corrida real de Gaby (generar por línea), validar los alias de línea, decidir dónde van las fotos y vigilar la memoria (~1 GB al generar las 128k filas). Ver `docs/master-vazlo-publicaciones-masivas.md`. |
@@ -868,6 +870,7 @@ aplica a todo el archivo.
 | `docs/limpieza-cruces-falsos-persistidos.md` | El método para corregir cruces persistidos |
 | `docs/correccion-cruces-num-venta-kim.md` | Los 110 cruces corregidos con el # del PDF |
 | `docs/cruce-cauplas-num-venta-xml.md` | ⭐ Regla completa del # de venta timbrado por CAUPLAS; leer antes de tocar parser/matcher/backfill |
+| `docs/devoluciones.md` | 📘 Guía interna de Devoluciones (archivos, flujo, API interna, reglas, pruebas); **leer primero** antes de cambiar la sección |
 | `docs/flujo-datos-api-devoluciones.md` | ⭐ Qué llega de ML para Devoluciones y cómo (endpoints → columnas, cifras reales, hallazgos H1–H6); leer antes de tocar `sync_devoluciones.py` |
 
 **Memorias persistentes** en

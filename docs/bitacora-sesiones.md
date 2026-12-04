@@ -3286,3 +3286,18 @@ hubiera estado vencido, el script abortaba). Respuesta: `401 unauthorized_reques
 `ml_api_log` no hay ningún POST posterior a esa llamada. La corrección queda pendiente de
 la decisión de Mario.
 
+
+**Corrección de H1 y guía interna (mismo día):** 12 GET autorizados a `/v1/claims/{id}`
+(sin refresh, cero POST) mostraron que los 12 son `cancel_sale` (resource=shipment, MATRIZ,
+cerrados en segundos): no son devoluciones. Cambios:
+- `sync_devoluciones.TIPOS_SIN_DEVOLUCION = {"cancel_sale"}`: ya no se pide `/returns` para
+  ese tipo.
+- `ml_client.MLRecursoNoAutorizado` + `_es_permiso_negado`: el 401
+  `unauthorized_request_error` / "not authorized" ya no refresca el token; los demás 401
+  conservan el refresh.
+- Permiso negado en `/returns` = devolución ausente, con el `raw_return` previo protegido.
+
+Pruebas en verde: devoluciones E2E, logística, cliente sólo lectura, sync E2E, sync
+automática y poda. `api-guardian` lo APROBÓ con las exclusiones documentadas de httpx y
+MockTransport. Nueva guía interna: `docs/devoluciones.md`. Pendiente con Gaby: 11 de esas
+ventas siguen en "Pagado" en el portal aunque ML registró `cancel_sale`.

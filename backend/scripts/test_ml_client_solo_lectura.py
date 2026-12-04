@@ -70,6 +70,9 @@ def _handler(request: httpx.Request) -> httpx.Response:
     auth = request.headers.get("authorization", "")
     if "ACCESS_VIEJO_401" in auth:
         return httpx.Response(401, json={"message": "invalid token"})
+    if path.endswith("/denegado/returns"):
+        return httpx.Response(401, json={"code": 401, "error": "unauthorized_request_error",
+                                         "message": "You are not authorized to obtain claim 1", "cause": None})
     return httpx.Response(200, json={"ok": True, "path": path})
 
 
@@ -158,6 +161,19 @@ def main():
     ok(row["access_token"].startswith("ACCESS_NUEVO_")
        and row["refresh_token"].startswith("REFRESH_NUEVO_"),
        "access y refresh NUEVOS quedaron persistidos juntos en ml_tokens")
+
+    # --- 5b) 401 de permiso por recurso → NO refresca (H1, 2026-12-04) ---
+    _sembrar_token()
+    refresh_antes = REFRESH_COUNT[0]
+    for fn in (ml_client.get, ml_client.get_opcional):
+        try:
+            fn("/post-purchase/v2/claims/denegado/returns")
+            negado = False
+        except ml_client.MLRecursoNoAutorizado:
+            negado = True
+        ok(negado, f"{fn.__name__}: 401 unauthorized_request_error → MLRecursoNoAutorizado")
+    ok(REFRESH_COUNT[0] == refresh_antes, "401 de permiso por recurso NO dispara POST /oauth/token")
+    ok(issubclass(ml_client.MLRecursoNoAutorizado, ml_client.MLError), "MLRecursoNoAutorizado es MLError")
 
     # --- 6) Refresh concurrente: 2 hilos, token vencido → UN solo refresh ---
     _sembrar_token(access="ACCESS_EXPIRADO", refresh="REFRESH_UNICO", vencido=True)

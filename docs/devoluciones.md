@@ -1,0 +1,153 @@
+# Devoluciones — guía interna (leer antes de cambiar la sección)
+
+> Punto de entrada para cualquier cambio en Devoluciones. Explica **cómo funciona la
+> sección de punta a punta** y **qué no se puede romper**. El detalle va en otros dos
+> documentos:
+> - `docs/flujo-datos-api-devoluciones.md`: qué llega de ML campo por campo, cifras reales
+>   de producción y hallazgos H1–H6.
+> - `docs/albaranes-logistica-devoluciones.md`: contrato de estados logísticos y filtros.
+>
+> Última revisión: 2026-12-04.
+
+## 1. Qué es
+
+- Es una sección **sólo admin** (`/devoluciones`); Gaby y Michelle tienen el mismo acceso.
+- Sirve para dar seguimiento a los **reclamos de ML que traen devolución**, en las dos
+  cuentas (principal y secundaria).
+- Está separada de **Incidencias**, que es manual.
+- No escribe nada en ML: todo lo que viene de ML se lee por GET. Lo único que el usuario
+  modifica es interno: la marca **Revisado** y las **evidencias**.
+
+## 2. Mapa de archivos
+
+| Capa | Archivo | Qué hace |
+|---|---|---|
+| Entrada | `backend/routers/webhooks.py` | Recibe `post_purchase` (y otros topics) → `ml_notificaciones` |
+| Worker | `backend/services/sync_devoluciones.py` | Hilo cada 60 s: reconciliación, refresco logístico, cola → `procesar_reclamo` |
+| Cliente ML | `backend/services/ml_client.py` | Único punto de red. GET + `POST /oauth/token`. Reintentos 429/red. 401 de permiso → `MLRecursoNoAutorizado` |
+| Lógica pura | `backend/services/logistica_devoluciones.py` | `normalizar_devolucion(raw_return)` → estado logístico + tramos sin direcciones |
+| API interna | `backend/routers/devoluciones.py` | `/api/devoluciones` (listar, detalle, revisado, evidencias) |
+| Esquema | `backend/database.py` | Tablas `ml_devoluciones`, `ml_postventa_sin_devolucion`, `ml_devolucion_archivos` y sus migraciones idempotentes |
+| Arranque | `backend/main.py` | `sync_devoluciones.iniciar_scheduler()` |
+| Pantalla | `frontend/src/pages/Devoluciones.jsx` | Tabla, filtros, panel de detalle, evidencias |
+| Cliente HTTP | `frontend/src/services/api.js` | `listarDevoluciones`, `detalleDevolucion`, `actualizarDevolucion`, `subirEvidenciaDevolucion`, `descargarEvidenciaDevolucion` |
+| CLI | `backend/scripts/reprocesar_devoluciones.py` | Reprocesa casos guardados (`--cuenta`, `--solo-historial`) |
+
+## 3. Cómo entra la información (resumen)
+
+```
+webhook post_purchase ─┐
+reconciliar (6 h) ─────┼─► ml_notificaciones (topic post_purchase, procesada=0)
+refresco logístico (6 h)┘            │
+                     procesar_pendientes (60 s, 30 reclamos/ciclo, backoff ≤1 h en memoria)
+                                     │
+                     procesar_reclamo: GET claim → [returns] → detail → reason → order → status_history
+                                     │
+              ml_devoluciones  ó  ml_postventa_sin_devolucion   → aviso procesada=1
+```
+
+- **El aviso se marca procesado sólo después de guardar el caso.** Si cualquier GET falla
+  con `MLError`, el aviso sigue pendiente y se reintenta.
+- Si el reclamo **no tiene devolución** y su tipo no es `return`/`returns` (por ejemplo
+  `cancel_sale` o una mediación sin retorno), va a `ml_postventa_sin_devolucion` y no se
+  muestra en la sección. Si después aparece una devolución, se mueve a `ml_devoluciones`.
+- `cancel_sale` (el vendedor cancela la venta; `resource=shipment`) **nunca pide
+  `/returns`**: ML responde 401 a esa consulta (hallazgo H1, corregido el 2026-12-04).
+
+Tabla endpoint → columna: `docs/flujo-datos-api-devoluciones.md` §3.
+
+## 4. Datos guardados (`ml_devoluciones`, PK `cuenta_ml + claim_id`)
+
+| Origen | Columnas |
+|---|---|
+| Claim (crudo) | `raw_claim` |
+| Claim (extraído) | `estado_ml`, `unidades_reclamadas`, `reason_id`, `creado_ml`, `actualizado_ml`, `order_id`, `pack_id`, `mediacion` |
+| Devolución (cruda) | `raw_return` |
+| Devolución (extraído) | `return_id`, `estado_devolucion` |
+| Detail + acciones | `accion_pendiente`, `fecha_limite`, `detalle` |
+| Motivo | `motivo` |
+| Orden | `productos_json` (SKU, título, unidades, store_id) |
+| Historial | `mediacion_iniciada_por` (`reluvsa`/`cliente`/`mercado_libre`/`no_identificado`), `mediacion_fecha_apertura`, `mediacion_historial_consultado_en` |
+| Interno | `logistica_consultada_en`, `revisado`, `seguimiento_usuario`, `seguimiento_fecha` |
+
+**Internas, sobreviven a la resincronización:** `revisado`, `seguimiento_*` y las
+evidencias (`ml_devolucion_archivos`, archivos en `/data/uploads/devoluciones`).
+
+## 5. Qué se calcula al servir (`routers/devoluciones.py::_caso`)
+
+Nada de esto se guarda; se recalcula en cada request:
+
+- **Venta:** `order_id` contra `ventas_ml.num_venta_origen`, **dentro de la misma cuenta**.
+  Se muestra el `pack_id` si existe; si no hay venta → `sin_cruce`.
+- **SKU:** de las ventas cruzadas; si no hay cruce, de `productos_json`.
+- **Almacén:** `deposito` de la venta. Si falta, `store_id` → `ml_stores` (principal) o
+  `ml_deposito_proveedor` (secundaria). Si tampoco, "No informado por ML".
+- **Albarán:** el de la venta cruzada.
+- **Mediación:** `stage == dispute`, o la acción `send_message_to_mediator` como respaldo.
+- **Estado logístico** y tramos: `normalizar_devolucion(raw_return)`.
+
+## 6. API interna (`/api/devoluciones`, `require_admin` en todo el router)
+
+| Método | Ruta | Uso |
+|---|---|---|
+| GET | `/api/devoluciones` | Lista. Filtros: `cuenta`, `almacen`, `mediacion`, `revisado`, `estado_logistico` (default `en_camino`; también `entregado_al_vendedor`, `todos`, `preparacion`, `entregado`, `incidencia`, `cancelado`, `desconocido`), `fecha_desde`/`fecha_hasta` (de solicitud, inclusivas), `vencimiento` (`24`/`48`/`72`/`vencido`/`sin_fecha`). Devuelve `total`, `almacenes`, `sin_revisar`, `sin_mediacion`, `logistica_consultada_en` e `items` |
+| GET | `/api/devoluciones/{cuenta}/{claim_id}` | Detalle más la lista de evidencias |
+| PATCH | `/api/devoluciones/{cuenta}/{claim_id}` | Sólo `{"revisado": bool}`; cualquier otro campo → 422 |
+| POST | `/api/devoluciones/{cuenta}/{claim_id}/evidencias` | JPG/PNG/PDF validados por firma; máx. 10 MB y 10 por caso (también hay trigger en BD) |
+| GET | `/api/devoluciones/{cuenta}/{claim_id}/evidencias/{id}` | Descarga |
+
+⚠️ El listado **carga todos los casos y filtra en Python** (unos 770 hoy). Si un cambio
+agrega filtros, aplícalos dentro de `listar` para que listado y contadores usen el mismo
+universo. No los filtres sólo en el React.
+
+## 7. Reglas que no se pueden romper
+
+1. **Sólo GET a ML, sin excepciones** (las 4 reglas de Mario, §8.API de `CLAUDE.md`). Toda
+   llamada pasa por `ml_client`. Cualquier cambio en `ml_client`/`sync_devoluciones` lo
+   tiene que auditar **`api-guardian`** antes del commit.
+2. **Un 401 de permiso no refresca el token** (`_es_permiso_negado`). Sólo el 401 de token
+   inválido justifica un `POST /oauth/token`. No metas otra rama que refresque.
+3. **El aviso se confirma después de persistir.** No marques `procesada=1` antes.
+4. **Un `raw_return` previo nunca se borra.** Si ML deja de devolverlo, se reintenta.
+5. **Reclamo, devolución y logística son tres estados independientes.** Un reclamo
+   cerrado puede tener un retorno en camino.
+6. **`warehouse` es el depósito de ML, no prueba de que el proveedor recibió la pieza.**
+7. **Cero direcciones ni datos del comprador** en `normalizar_devolucion`, en la API, en
+   docs o en el chat.
+8. **Las marcas internas sobreviven a la resincronización.** El upsert de
+   `procesar_reclamo` no toca `revisado`/`seguimiento_*`.
+9. **El cruce con la venta es dentro de la cuenta.** El mismo `order_id` puede existir en
+   las dos.
+10. **Cambios de esquema:** migración idempotente en `init_database()`, siguiendo
+    `_migrar_columna_logistica_devoluciones` y `_migrar_columnas_mediacion`.
+
+## 8. Pruebas (correr con `backend/.venv/bin/python`)
+
+| Suite | Cubre |
+|---|---|
+| `scripts/test_devoluciones_e2e.py` | Cola, reintentos, sin devolución, cruce, filtros, marcas, evidencias, permisos, historial, **H1** |
+| `scripts/test_logistica_devoluciones.py` | Normalización, privacidad, migración, refresco, filtros logísticos |
+| `scripts/test_ml_client_solo_lectura.py` | Allowlist, refresh, **401 de permiso sin refresh**, log sin secretos |
+| `scripts/test_sync_ml_e2e.py`, `test_sync_automatica.py`, `test_poda_notificaciones.py` | La cola compartida y el cliente |
+| Frontend | `cd frontend && npm run build` |
+
+## 9. Diagnóstico en producción (sólo lectura)
+
+- BD: `railway ssh --service reluvsa-dropshipping` + `/opt/venv/bin/python` +
+  `sqlite3.connect("file:/data/dropshipping.db?mode=ro", uri=True)`.
+- **Avisos atorados:** `ml_notificaciones` con `topic='post_purchase' AND procesada=0`.
+- **Errores de la API:** `ml_api_log` filtrado por `path LIKE '%post-purchase%'`. No tiene
+  columna de cuenta ni guarda el cuerpo del error.
+- **Señal de alarma:** que el conteo diario de `POST /oauth/token` en `ml_api_log` suba a
+  decenas o cientos. Lo normal es unos 8 al día.
+- **Un GET de diagnóstico a ML requiere autorización de Mario.** Hazlo con
+  `ml_client._request("GET", ...)` y el token guardado, **sin la rama de refresh**. Si el
+  token está vencido, aborta. Imprime sólo el estado y los valores categóricos.
+
+## 10. Al cambiar la sección
+
+1. Lee este documento y el contrato correspondiente.
+2. Actualiza las tres capas: este documento (si cambia cómo funciona), la bitácora y
+   `CLAUDE.md` (sólo el tablero y la regla nueva).
+3. Corre las pruebas, pasa `api-guardian` si tocaste red o cola, y haz commit a `main` +
+   push. Ése es el despliegue normal.

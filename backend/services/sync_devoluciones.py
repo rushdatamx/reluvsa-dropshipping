@@ -92,10 +92,27 @@ def actualizar_historial(cuenta, claim_id, claim=None):
     return actor
 
 
+# Tipos de reclamo que nunca tienen devolución. cancel_sale = el vendedor cancela la
+# venta (resource=shipment, players sender/receiver); ML responde 401 a su /returns.
+TIPOS_SIN_DEVOLUCION = {"cancel_sale"}
+
+
+def _traer_devolucion(cuenta, claim_id, tipo):
+    if tipo in TIPOS_SIN_DEVOLUCION:
+        return None
+    try:
+        return ml_client.get_opcional(f"/post-purchase/v2/claims/{claim_id}/returns", cuenta_ml=cuenta)
+    except ml_client.MLRecursoNoAutorizado:
+        # Permiso negado sobre la devolución: se trata como ausente (igual que 404)
+        # para no reintentar para siempre; un raw_return previo se protege abajo.
+        return None
+
+
 def procesar_reclamo(cuenta, claim_id):
     path = f"/post-purchase/v1/claims/{claim_id}"
     claim = ml_client.get(path, cuenta_ml=cuenta)
-    returned = ml_client.get_opcional(f"/post-purchase/v2/claims/{claim_id}/returns", cuenta_ml=cuenta)
+    tipo = claim.get("type")
+    returned = _traer_devolucion(cuenta, claim_id, tipo)
     if returned is not None and not isinstance(returned, dict):
         raise ml_client.MLError("Formato de devolución no reconocido")
     if returned is None:
@@ -104,7 +121,6 @@ def procesar_reclamo(cuenta, claim_id):
                                   (cuenta, str(claim_id))).fetchone()
         if previo and previo["raw_return"]:
             raise ml_client.MLError("Devolución previa no disponible; se conserva para reintentar")
-    tipo = claim.get("type")
     # Registrar el resultado negativo antes de confirmar el aviso. Una futura
     # notificación del mismo claim puede convertirlo en devolución.
     if not returned and tipo not in ("return", "returns"):
