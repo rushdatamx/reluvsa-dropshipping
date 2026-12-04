@@ -3318,3 +3318,4 @@ ventas siguen en "Pagado" en el portal aunque ML registró `cancel_sale`.
   prod, login 401/200 correctos, webhooks 200, sin 500.
 - **Lentitud:** `cruzar_variantes` recorría TODAS las publicaciones por variante. Indexado por SKU: GONHER 94 s → 0.8 s, DIFIRSA 22 s → 0.2 s, resultados idénticos (hash). Antes: (VAZLO local sin reporte ML:
   5.5 s). Otros endpoints `async def` de subida (facturas, uploads) tienen el mismo riesgo.
+- **Decisión de Mario:** las demás subidas `async def` se dejan como están; se revisan sólo si el portal vuelve a trabarse (tarea Baja en el tablero de `CLAUDE.md`).

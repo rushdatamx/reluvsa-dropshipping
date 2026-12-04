@@ -568,6 +568,7 @@ Convenciones:
 | Baja | Rotar la password del admin `gaby@reluvsa.com` | Higiene, pendiente desde junio. |
 | Baja | Avisar por escrito al cliente | La app de ML debe quedarse en "Sin acceso" en *Publicación y sincronización* del DevCenter. |
 | Baja | UI `/mercadolibre`: columna "Procesada" | Muestra ✅ para notificaciones **descartadas** — se lee al revés. Cambiar por la etiqueta "descartada". |
+| Baja | Subidas `async def` pesadas (facturas, uploads de ventas/colecta/albarán/kits, conciliación ERP) | Mismo riesgo que trabó el portal el 2026-12-04 (ver regla en §8.API). **Decisión de Mario: no tocarlas hasta que vuelva a pasar.** Si el portal se traba: revisar `railway logs` (último request antes del silencio) y `top -H` en el contenedor. |
 | Baja | Arreglo de fondo del heartbeat del backfill | Que refresque el heartbeat por página, no por ventana (ver Trampa 5 abajo). |
 
 ### ⚠️ Temas que Gaby cree abiertos y NO hay que reportar como "resueltos"
