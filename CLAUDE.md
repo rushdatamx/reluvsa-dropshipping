@@ -677,6 +677,14 @@ quedarse en **"Sin acceso"** en el DevCenter.
   reintenta (el refresh es de un solo uso). Fijado en `test_sync_automatica.py`.
 - **Al agregar un test que use `httpx.MockTransport`**, añadirlo al set `excluidos` de
   `test_ml_client_solo_lectura.py` o ese test se pone en rojo con falso positivo.
+- 🔴 **Un endpoint con trabajo pesado (parseo de Excel, generar filas) va como `def`, NO
+  `async def`.** En `async def` corre en el event loop y traba TODO el portal (login,
+  webhooks) mientras procesa: el 2026-12-04 un análisis de Publicaciones lo dejó ~30 min
+  caído y el login decía "Credenciales inválidas" (`Login.jsx` muestra eso ante CUALQUIER
+  error). Fijado en `test_publicaciones_masivas.py`.
+- 🔴 **`fastapi<0.129` y `uvicorn<0.40` están fijados en `requirements.txt`.** Un build
+  sin tope instaló fastapi 0.165 y cada request daba 500 (`telemetry get_logger`
+  TypeError). No quitar el tope sin probar el build.
 - **Gotchas de la API interna:** `POST /api/auth/login` devuelve el JWT en el campo `token` (no
   `access_token`); `crear_token` no existe (se firma inline en `login()`); los proveedores entran
   con USERNAME, no correo (`cauplas`, `kim`, `ag`, `vazlo`, `kg`).

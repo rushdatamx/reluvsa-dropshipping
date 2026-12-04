@@ -3301,3 +3301,20 @@ Pruebas en verde: devoluciones E2E, logística, cliente sólo lectura, sync E2E,
 automática y poda. `api-guardian` lo APROBÓ con las exclusiones documentadas de httpx y
 MockTransport. Nueva guía interna: `docs/devoluciones.md`. Pendiente con Gaby: 11 de esas
 ventas siguen en "Pagado" en el portal aunque ML registró `cancel_sale`.
+
+
+## 2026-12-04 (tarde) — Portal caído: "Credenciales inválidas"
+
+- **Síntoma:** Michelle no podía entrar ("Credenciales inválidas"). Su usuario estaba bien
+  (activo, admin). El mensaje es engañoso: `Login.jsx` lo muestra ante cualquier error.
+- **Causa 1:** desde las 12:49 un `POST /api/publicaciones/analizar` tenía el hilo principal
+  al 100% de CPU. `analizar`/`generar` eran `async def` con trabajo pesado → bloqueaban el
+  event loop y el backend no respondía a nadie (ni webhooks) ~30 min.
+- **Acción:** `railway restart` (portal de vuelta) + `bb1eb47`: ambos endpoints pasan a
+  `def` (threadpool). Test fijado en `test_publicaciones_masivas.py`.
+- **Causa 2 (al desplegar):** el build nuevo resolvió `fastapi>=0.115` a 0.165.1 y TODA
+  request daba 500 (`fastapi/telemetry/_asgi.py` → `get_logger()` TypeError). `f641333`
+  fija `fastapi<0.129` y `uvicorn<0.40` (las de los tests locales). Verificado: 0.128.8 en
+  prod, login 401/200 correctos, webhooks 200, sin 500.
+- **Pendiente:** medir por qué el análisis tardó tanto en prod (VAZLO local sin reporte ML:
+  5.5 s). Otros endpoints `async def` de subida (facturas, uploads) tienen el mismo riesgo.
