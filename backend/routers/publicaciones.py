@@ -10,7 +10,6 @@ Flujo de 3 pasos que ve Gaby:
   2. revisa el cruce: cuántas faltan, por línea de producto
   3. POST /api/publicaciones/generar   -> descarga el .xlsx listo para ML
 """
-import asyncio
 import json
 import math
 import shutil
@@ -157,8 +156,11 @@ def listar_proveedores_soportados(_=Depends(require_admin)):
     }
 
 
+# 🔴 analizar y generar son `def`, NO `async def`: hacen trabajo de CPU pesado
+# (VAZLO ~128k variantes) y en el event loop trababan todo el portal, login
+# incluido (2026-12-04). Con `def`, FastAPI los corre en un hilo aparte.
 @router.post("/analizar")
-async def analizar(
+def analizar(
     codigo_bodega: str = Form(...),
     catalogo: UploadFile = File(...),
     publicaciones_ml: UploadFile = File(None),
@@ -193,7 +195,7 @@ async def analizar(
         if perfil.codigo_bodega == "CAUPLAS":
             try:
                 fotos_cauplas, resumen_fotos = leer_imagenes_cauplas(
-                    await imagenes_cauplas.read(), (p["clave"] for p in piezas))
+                    imagenes_cauplas.file.read(), (p["clave"] for p in piezas))
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc))
         fotos_ag = None
@@ -299,7 +301,7 @@ async def analizar(
 
 
 @router.post("/generar")
-async def generar(
+def generar(
     codigo_bodega: str = Form(...),
     catalogo: UploadFile = File(...),
     publicaciones_ml: UploadFile = File(None),
@@ -343,7 +345,7 @@ async def generar(
         if perfil.codigo_bodega == "CAUPLAS":
             try:
                 galerias_cauplas, resumen_fotos = leer_imagenes_cauplas(
-                    await imagenes_cauplas.read(), (p["clave"] for p in piezas))
+                    imagenes_cauplas.file.read(), (p["clave"] for p in piezas))
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc))
         galerias_ag = None
@@ -441,9 +443,8 @@ async def generar(
         filas_con_imagenes = filas + [e["fila_publicacion"] for e in titulos_por_corregir]
         if any(any(isinstance(url, str) and url.strip() for url in fila.imagenes) for fila in filas_con_imagenes):
             try:
-                # La validación hace red y puede tardar; no bloquea el event
-                # loop que atiende a los demás usuarios del portal.
-                imagenes = await asyncio.to_thread(filtrar_imagenes, filas_con_imagenes, perfil.dominios_imagenes)
+                # El endpoint ya corre en un hilo aparte (def, no async def).
+                imagenes = filtrar_imagenes(filas_con_imagenes, perfil.dominios_imagenes)
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc))
 

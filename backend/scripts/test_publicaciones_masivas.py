@@ -390,6 +390,15 @@ except ValueError:
     limite_imagenes = True
 check("un catálogo con demasiadas URLs se rechaza antes de abrir conexiones", limite_imagenes)
 
+# 🔴 Analizar/generar son CPU pesados (VAZLO: ~128k variantes). Con `async def`
+# corren en el event loop y traban TODO el portal (login incluido) mientras
+# procesan: pasó el 2026-12-04. Deben ser `def` para que FastAPI los mande a un hilo.
+import inspect
+from routers import publicaciones as _rp
+for _nombre in ("analizar", "generar"):
+    check(f"/{_nombre} es def (no bloquea el event loop)",
+          not inspect.iscoroutinefunction(getattr(_rp, _nombre)))
+
 print(f"\n{'='*54}")
 print(f"  {_ok} pasaron · {_fail} fallaron")
 print(f"{'='*54}\n")
