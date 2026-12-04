@@ -386,7 +386,8 @@ dropshipping-reluvsa/
 │   │   │                        #   catálogo -> N publicaciones. 🔴 la marca SE HEREDA y
 │   │   │                        #   sin años NO se publica (el export corta a 90 chars)
 │   │   ├── perfiles_catalogo.py # ⭐ MÓDULO 2: dónde vive cada columna por proveedor.
-│   │   │                        #   Es lo ÚNICO específico de cada uno (hoy sólo KG)
+│   │   │                        #   Es lo ÚNICO específico de cada uno (KG, CAUPLAS,
+│   │   │                        #   KIM, AG, GONHER, DIFIRSA, VAZLO)
 │   │   ├── precio_publicacion.py# ⭐ MÓDULO 2: 🔴 el 13% de ML se DIVIDE, no se suma.
 │   │   │                        #   ⬜ ENVIO_POR_LINEA vacío: el precio sale SIN envío
 │   │   ├── parser_catalogo.py   # ⭐ MÓDULO 2: lee el catálogo + cruza contra la col Q
@@ -510,7 +511,7 @@ Convenciones:
 
 ---
 
-## 8. Estado actual — tablero (último update: 2026-09-05)
+## 8. Estado actual — tablero (último update: 2026-12-04)
 
 > 🗺️ Esta sección es **sólo el tablero de qué está vivo hoy**. La narrativa histórica de cómo
 > se resolvió cada cosa (backfills, mediciones, hipótesis descartadas, cierres de sesión) se
@@ -526,7 +527,8 @@ Convenciones:
 - **Módulo 1 (conciliación venta↔envío↔factura): estable y en producción.** No quedan tareas
   grandes abiertas. La API de ML está viva, la sync automática corre sola cada 30 min, y la BD
   de prod ronda ~58,700 ventas / ~55,900 envíos.
-- **Módulo 2 (publicaciones masivas): KG y CAUPLAS listos.** KG conserva hasta cinco fotos
+- **Módulo 2 (publicaciones masivas): KG, CAUPLAS, KIM, AG, GONHER, DIFIRSA y VAZLO listos** (VAZLO
+  desplegado 2026-12-03, pendiente de validar con Gaby: ver tabla de abajo). KG conserva hasta cinco fotos
   del master; CAUPLAS exige el CSV de ImageKit (`Name`, `URL`), lo cruza por SKU y llena hasta
   Imagen1–Imagen10. Toda URL se valida por host exacto, HTTPS, imagen y resolución mínima.
   El Envío Gratis se deriva del precio final por publicación y el stock se toma por SKU desde
@@ -554,7 +556,7 @@ Convenciones:
 |---|---|---|
 | Media | **Módulo 2: costo de envío por línea** | Hoy el precio sale SIN envío (con aviso en la UI). Gaby debe dar peso/línea (~30 valores). Ver §9. |
 | Media | **Módulo 2: avisarle a Gaby lo del 13%** | ML lo cobra sobre el precio final; hoy ella publica con un método que le deja ~$15 corta por pieza. Ver §9. |
-| Media | **Módulo 2: VAZLO — validar con Gaby** | Implementado localmente (`master_vazlo`). Falta: validar los alias de línea, decidir dónde van las fotos y vigilar la memoria (~1 GB al generar las 128k filas). Ver `docs/master-vazlo-publicaciones-masivas.md`. |
+| Media | **Módulo 2: VAZLO — validar con Gaby** | Desplegado 2026-12-03 (`master_vazlo`, commits `6b17b8f`/`1448314`). Falta: primera corrida real de Gaby (generar por línea), validar los alias de línea, decidir dónde van las fotos y vigilar la memoria (~1 GB al generar las 128k filas). Ver `docs/master-vazlo-publicaciones-masivas.md`. |
 | Baja | Rotar la password del admin `gaby@reluvsa.com` | Higiene, pendiente desde junio. |
 | Baja | Avisar por escrito al cliente | La app de ML debe quedarse en "Sin acceso" en *Publicación y sincronización* del DevCenter. |
 | Baja | UI `/mercadolibre`: columna "Procesada" | Muestra ✅ para notificaciones **descartadas** — se lee al revés. Cambiar por la etiqueta "descartada". |

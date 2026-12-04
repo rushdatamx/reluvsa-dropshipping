@@ -15,7 +15,7 @@
 
 | Sesión | Tema | Estado hoy |
 |---|---|---|
-| [2026-12-03](#2026-12-03--vazlo-en-publicaciones-masivas) | Módulo 2: master VAZLO | ✅ Implementado y verificado localmente; sin commit |
+| [2026-12-03](#2026-12-03--vazlo-en-publicaciones-masivas) | Módulo 2: master VAZLO | ✅ Desplegado (`6b17b8f`, `1448314`); falta validar con Gaby |
 | [2026-10-19](#2026-10-19--difirsa-facturas-conciliación-por-referencia-y-reparto) | DIFIRSA: facturas y reparto de cantidades | ✅ Implementado; requiere despliegue |
 | [2026-10-15](#2026-10-15--argenparts-desglose-anual-de-publicaciones) | ARGENPARTS: desglose anual de publicaciones | ✅ Implementado y verificado localmente |
 | [2026-09-23](#2026-09-23--kims-en-publicaciones-masivas) | Módulo 2: master KIMS | ✅ Implementado y verificado |
@@ -3243,7 +3243,12 @@ compatibilidades completas al pasar 32,000 caracteres; fotos pendientes.
   vacíos, Marca VAZLO.
 - Build del frontend limpio.
 
+**Despliegue:** commits `6b17b8f` (código, tests, contrato) y `1448314` (CLAUDE.md,
+bitácora y docs de DIFIRSA/AG que estaban sin commitear) en `main`. Railway en SUCCESS; el bundle
+de Vercel ya incluye `master_vazlo`. No se probó todavía con el master real en producción.
+
 **Pendiente:**
+- Primera corrida de Gaby en producción; recomendarle generar por línea.
 - Que Gaby valide los alias de línea.
 - Definir de dónde salen las fotos.
 - Si Railway no aguanta ~1 GB, pasar `escribir_xlsx` a `write_only` en un cambio aparte.
