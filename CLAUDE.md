@@ -520,10 +520,15 @@ Convenciones:
 
 ### 📍 PRÓXIMA SESIÓN: en qué está el proyecto
 
-- **Devoluciones:** cambio de logística implementado localmente (En camino por defecto, sin corte fijo de solicitud y refresco cada seis horas). Commit y push autorizados explícitamente por Mario tras reportar el conflicto literal del checklist de `api-guardian` con las exclusiones canónicas de dependencia/MockTransport; sin hallazgos nuevos de seguridad. Contrato: `docs/albaranes-logistica-devoluciones.md`. La versión anterior está desplegada y verificada en producción. El worker consumió el backlog; 192 casos, cero avisos pendientes, BD íntegra. Filtro de reconciliación `type=returns` verificado con GET 200 en ambas cuentas (bitácora 2026-10-16).
-  Auditoría `api-guardian` aprobada; el hit literal de `httpx` quedó documentado como
-  dependencia/test MockTransport preexistentes. Respaldo pre-migración creado en
-  `/data/dropshipping.db.bak-20261016_170244`. Ver `docs/bitacora-sesiones.md` (2026-10-16).
+- **Devoluciones: completa y desplegada en producción** (verificado 2026-12-04: el código de
+  `routers/devoluciones.py`, `services/sync_devoluciones.py` y `services/logistica_devoluciones.py`
+  es idéntico en local y en Railway). Incluye logística (En camino por defecto, sin corte fijo,
+  refresco cada seis horas; `b622d86`), iniciador de mediación (`68a5bed`) y el filtro
+  "Entregado al vendedor" (`ce09700`/`faa85b3`). Sección sólo admin: la ven `gaby@` y
+  `michelle@` por igual (ambas `rol=admin`; no hay lógica por usuario). Pendiente menor:
+  confirmar en pantalla "Entregado al vendedor" con el folio de Gaby. Contrato:
+  `docs/albaranes-logistica-devoluciones.md`; historia en la bitácora (2026-10-16, 11-12,
+  11-17, 11-18).
 - **Módulo 1 (conciliación venta↔envío↔factura): estable y en producción.** No quedan tareas
   grandes abiertas. La API de ML está viva, la sync automática corre sola cada 30 min, y la BD
   de prod ronda ~58,700 ventas / ~55,900 envíos.
