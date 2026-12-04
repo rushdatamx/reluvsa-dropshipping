@@ -3277,3 +3277,12 @@ vencido. Confirmarlo requiere un GET de diagnóstico, pendiente de autorización
 de ellos recientes de la secundaria (H3); 70 casos sin envíos → Desconocido (H4); 1,315
 respuestas 429 en `/returns` en 48 h (H5); `ml_api_log` no guarda cuenta ni cuerpo del
 error (H6).
+
+**Confirmación de H1 (mismo día):** con autorización explícita de Mario para un GET, y
+con la condición de **cero POST**, se consultó `/v2/claims/5611880446/returns` mediante
+`ml_client._request` directo, con el token guardado y sin la rama de refresh (si el token
+hubiera estado vencido, el script abortaba). Respuesta: `401 unauthorized_request_error`,
+*"You are not authorized to obtain claim"*. Es un permiso negado, no un token vencido. En
+`ml_api_log` no hay ningún POST posterior a esa llamada. La corrección queda pendiente de
+la decisión de Mario.
+

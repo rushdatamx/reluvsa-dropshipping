@@ -148,9 +148,13 @@ Latencias promedio: de 40 ms (motivos) a 280 ms (detail).
 - **Riesgo:** el refresh token es de un solo uso. Cientos de rotaciones al día multiplican
   la probabilidad de perder una respuesta y dejar la cuenta desconectada, y con ella la
   sync de ventas.
-- **Causa probable, no verificada:** el 401 no es un token vencido, sino "funcionalidad no
-  disponible" para ese recurso, como en Claims 1.0 con `/detail`. El log no guarda el
-  cuerpo del error. Confirmarlo necesita un GET de diagnóstico, que en esta tarea no se hizo.
+- ✅ **Causa CONFIRMADA (2026-12-04 16:00 UTC, un solo GET autorizado por Mario):**
+  `GET /post-purchase/v2/claims/5611880446/returns` → `401 {"error":
+  "unauthorized_request_error", "message": "You are not authorized to obtain claim
+  5611880446"}`. **No es un token vencido**: ML le niega a esta cuenta el permiso sobre esa
+  devolución, y renovar el token no lo arregla nunca. El GET se hizo con
+  `ml_client._request` directo y el token guardado, **sin pasar por la rama de refresh**, y
+  el log confirma **cero POST** a partir de esa llamada.
 
 **H2 — La fecha límite casi nunca llega.** Sólo **19 de 85** abiertos tienen
 `fecha_limite`; ningún cerrado la tiene. Las acciones del claim traen `due_date` vacío,
