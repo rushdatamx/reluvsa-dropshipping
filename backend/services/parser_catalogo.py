@@ -1430,6 +1430,9 @@ def cruzar_variantes(filas, publicados):
     for fila in filas:
         if fila.compatibilidad.get("formato") == "master_ag":
             ag_por_sku.setdefault(fila.sku.upper(), []).append(fila)
+    publicados_por_sku = {}
+    for sku, titulo in publicados:
+        publicados_por_sku.setdefault(sku, []).append((sku, titulo))
     ag_firmas_por_publicacion = {}
     for sku, titulo in publicados:
         candidatas = ag_por_sku.get(sku, [])
@@ -1452,11 +1455,13 @@ def cruzar_variantes(filas, publicados):
             vistos.add(par)
             cubre = (_titulo_cubre_ag if fila.compatibilidad.get("formato") == "master_ag"
                      else _titulo_cubre_gonher)
+            # Sólo las publicaciones del mismo SKU pueden cubrir la variante:
+            # recorrer todas (N variantes × M publicaciones) tardaba minutos.
             publicada = any(
-                sku == fila.sku.upper() and cubre(titulo, fila.compatibilidad) and
+                cubre(titulo, fila.compatibilidad) and
                 (fila.compatibilidad.get("formato") != "master_ag" or
                  len(ag_firmas_por_publicacion.get((sku, titulo), set())) == 1)
-                for sku, titulo in publicados
+                for sku, titulo in publicados_por_sku.get(fila.sku.upper(), ())
             )
             (existentes if publicada else pendientes).append(fila)
         else:

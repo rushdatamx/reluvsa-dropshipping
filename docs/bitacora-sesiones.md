@@ -3316,5 +3316,5 @@ ventas siguen en "Pagado" en el portal aunque ML registró `cancel_sale`.
   request daba 500 (`fastapi/telemetry/_asgi.py` → `get_logger()` TypeError). `f641333`
   fija `fastapi<0.129` y `uvicorn<0.40` (las de los tests locales). Verificado: 0.128.8 en
   prod, login 401/200 correctos, webhooks 200, sin 500.
-- **Pendiente:** medir por qué el análisis tardó tanto en prod (VAZLO local sin reporte ML:
+- **Lentitud:** `cruzar_variantes` recorría TODAS las publicaciones por variante. Indexado por SKU: GONHER 94 s → 0.8 s, DIFIRSA 22 s → 0.2 s, resultados idénticos (hash). Antes: (VAZLO local sin reporte ML:
   5.5 s). Otros endpoints `async def` de subida (facturas, uploads) tienen el mismo riesgo.
