@@ -559,6 +559,7 @@ Convenciones:
 
 | Prioridad | Tarea | Detalle |
 |---|---|---|
+| **Alta** | **Devoluciones H1: 401 en `/returns` quema un refresh de token** | Desde 2026-11-13, 12 reclamos de la principal dan 401 en `/v2/claims/{id}/returns`; `ml_client` trata cada 401 como token vencido → ~300 `POST /oauth/token`/día (antes 8). Riesgo: desconectar la cuenta. Sin corregir, decide Mario. Ver `docs/flujo-datos-api-devoluciones.md` §7. |
 | Media | **Módulo 2: costo de envío por línea** | Hoy el precio sale SIN envío (con aviso en la UI). Gaby debe dar peso/línea (~30 valores). Ver §9. |
 | Media | **Módulo 2: avisarle a Gaby lo del 13%** | ML lo cobra sobre el precio final; hoy ella publica con un método que le deja ~$15 corta por pieza. Ver §9. |
 | Media | **Módulo 2: VAZLO — validar con Gaby** | Desplegado 2026-12-03 (`master_vazlo`, commits `6b17b8f`/`1448314`). Falta: primera corrida real de Gaby (generar por línea), validar los alias de línea, decidir dónde van las fotos y vigilar la memoria (~1 GB al generar las 128k filas). Ver `docs/master-vazlo-publicaciones-masivas.md`. |
@@ -867,6 +868,7 @@ aplica a todo el archivo.
 | `docs/limpieza-cruces-falsos-persistidos.md` | El método para corregir cruces persistidos |
 | `docs/correccion-cruces-num-venta-kim.md` | Los 110 cruces corregidos con el # del PDF |
 | `docs/cruce-cauplas-num-venta-xml.md` | ⭐ Regla completa del # de venta timbrado por CAUPLAS; leer antes de tocar parser/matcher/backfill |
+| `docs/flujo-datos-api-devoluciones.md` | ⭐ Qué llega de ML para Devoluciones y cómo (endpoints → columnas, cifras reales, hallazgos H1–H6); leer antes de tocar `sync_devoluciones.py` |
 
 **Memorias persistentes** en
 `~/.claude/projects/-Users-jmariopgarcia-Desktop-2026-RushData-RELUVSA-dropshipping-reluvsa/memory/`:

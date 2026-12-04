@@ -3253,3 +3253,27 @@ de Vercel ya incluye `master_vazlo`. No se probó todavía con el master real en
 - Definir de dónde salen las fotos.
 - Si Railway no aguanta ~1 GB, pasar `escribir_xlsx` a `write_only` en un cambio aparte.
 - Vigilar el riesgo del SKU sin prefijo en el matcher del Módulo 1.
+
+## 2026-12-04 — Verificación del flujo de datos de Devoluciones desde la API de ML
+
+**Pedido de Mario:** entender qué información de Devoluciones recibimos de ML y cómo.
+Alcance: sólo Devoluciones; código más BD de producción en modo `ro`; **cero llamadas
+a ML**.
+
+**Resultado:** `docs/flujo-datos-api-devoluciones.md`, con tres entradas (webhook,
+reconciliación cada 6 h, refresco logístico cada 6 h) que van a una sola cola; seis GET
+por reclamo; qué se guarda crudo (`raw_claim`, `raw_return`) y qué sólo extraído
+(detail, orden, motivo, historial); y la forma real de los JSON. Foto del día: 771
+casos, 85 abiertos.
+
+**Hallazgo principal (H1, sin corregir):** 12 reclamos de la principal dan 401 en
+`/v2/claims/{id}/returns` desde el 2026-11-13. Nunca se guardan (30 avisos pendientes) y
+`ml_client` trata cada 401 como token vencido, así que hace un refresh en cada reintento:
+764 `POST /oauth/token` en 48 h (eran 8 al día). Cada redeploy reinicia la espera en
+memoria y provoca una ráfaga. Causa probable: "funcionalidad no disponible", no un token
+vencido. Confirmarlo requiere un GET de diagnóstico, pendiente de autorización.
+
+**Otros:** sólo 19 de 85 abiertos traen fecha límite (H2); 94 casos sin cruce local, 24
+de ellos recientes de la secundaria (H3); 70 casos sin envíos → Desconocido (H4); 1,315
+respuestas 429 en `/returns` en 48 h (H5); `ml_api_log` no guarda cuenta ni cuerpo del
+error (H6).
