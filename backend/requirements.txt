@@ -1,5 +1,5 @@
-fastapi>=0.115.0
-uvicorn[standard]>=0.30.0
+fastapi>=0.115.0,<0.129  # 0.165 (dic-2026) rompe todo: telemetry get_logger TypeError
+uvicorn[standard]>=0.30.0,<0.40
 pydantic>=2.7.0
 python-multipart>=0.0.9
 python-jose[cryptography]>=3.3.0
