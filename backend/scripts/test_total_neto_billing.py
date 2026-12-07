@@ -77,6 +77,15 @@ SHIP_PAYMENTS = {
 }
 COLLECTIONS = {}
 BILLING = {}
+# /orders/{id}/discounts reales (2026-12-07). Sin fixture → 404 → sin cupones.
+DISCOUNTS = {
+    # Venta 1 de Gaby: oferta de precio (type=discount) YA restada en total_amount.
+    "2000019908161916": {"details": [{"type": "discount", "items": [{"amounts": {"total": 26.7, "seller": 26.7}}],
+                                      "supplier": {"funding_mode": "seller"}}]},
+    # Secundaria: cupón pagado por el vendedor → ML lo descuenta del pago.
+    "2000019924594504": {"details": [{"type": "coupon", "items": [{"amounts": {"total": 20.0, "seller": 20.0}}]}]},
+}
+LIMITE_429 = [0]
 LLAMADAS = {"billing": 0, "limite": 0, "ship_payments": 0, "oauth": 0}
 LIMITE_PENDIENTE = [0]
 
@@ -94,11 +103,17 @@ def _handler(request: httpx.Request) -> httpx.Response:
             return httpx.Response(400, json={
                 "status": 400, "type": "BAD_REQUEST_ERROR",
                 "message": "Error getting data from [REPORTING_CORE_API][ML_DETAILS_BY_ORDER][429]"})
+        if LIMITE_429[0] > 0:
+            LIMITE_429[0] -= 1
+            return httpx.Response(429, json={"message": "too many requests"})
         if BILLING.get("__caido__"):
             return httpx.Response(500, json={"message": "boom"})
         ids = request.url.params.get("order_ids", "").split(",")
         res = [BILLING[i] for i in ids if i in BILLING]
         return httpx.Response(200, json={"offset": 0, "limit": 250, "total": len(res), "results": res})
+    if path.startswith("/orders/") and path.endswith("/discounts"):
+        d = DISCOUNTS.get(path.split("/")[2])
+        return httpx.Response(200, json=d) if d else httpx.Response(404, json={})
     if path.startswith("/shipments/") and path.endswith("/payments"):
         LLAMADAS["ship_payments"] += 1
         return httpx.Response(200, json=SHIP_PAYMENTS.get(path.split("/")[2], []))
@@ -162,6 +177,27 @@ def main():
     ok(LLAMADAS["ship_payments"] == antes,
        "sin envío pagado por el comprador NO se consulta /shipments/{id}/payments (ahorra llamadas)")
 
+    ok(neto_ml.traer_cupones_vendedor(O1["id"]) == 0.0,
+       "oferta de precio (type=discount) NO se resta: ya viene en total_amount (venta 1 sigue en 270.05)")
+
+    # 2b) Intentos de pago rechazados repiten las retenciones en facturación (real).
+    b_rech = {"order_id": 2000019919486214, "details": [_detalle("CV", 65.64), _detalle("CXD", 65.5)],
+              "payment_info": [dict(_impuestos(10.88, 34.82)[0], status="rejected"),
+                               dict(_impuestos(10.88, 34.82)[0], status="approved")]}
+    ok(neto_ml.calcular_neto(504.92, b_rech, 0.0, False, None) == (328.08, "billing"),
+       "2 intentos de pago (1 rechazado): retenciones sólo del aprobado → 328.08 (no 282.38)")
+
+    # 2c) Cupón del vendedor (real, cuenta secundaria): ML lo descuenta del pago.
+    o_cup = _orden("2000019924594504", 1013.9, ship="SHIP-C", sale_fee=159.02)
+    o_cup["tags"] = ["order_has_discount", "paid"]
+    b_cup = {"order_id": 2000019924594504, "payment_info": _impuestos(21.85, 69.92),
+             "details": [_detalle("CXD", 74.5), _detalle("CV", 159.02)]}
+    ok(neto_ml.neto_de_orden(o_cup, b_cup, SELLER) == (668.61, "billing"),
+       "cupón del vendedor de $20 se resta: 1013.90 − 159.02 − 74.50 − 91.77 − 20 = 668.61")
+    o_sin_tag = dict(o_cup, tags=["paid"])
+    ok(neto_ml.neto_de_orden(o_sin_tag, b_cup, SELLER) == (688.61, "billing"),
+       "sin la etiqueta order_has_discount NO se consulta /discounts (ahorra llamadas)")
+
     # 3) Carrito de 2 órdenes con UN envío: los $79 se cuentan una sola vez.
     hermana = _orden("2000019779293837", 100.0, ship="48632462288", sale_fee=10.0)
     b_hermana = {"order_id": 2000019779293837, "payment_info": _impuestos(1.0, 2.0),
@@ -203,6 +239,21 @@ def main():
         ok(True, "agotados los reintentos → MLLimiteInterno (el llamador no escribe)")
     ok(LLAMADAS["oauth"] == 0,
        "el 400 de límite interno NUNCA dispara POST /oauth/token (el refresh es de un solo uso)")
+
+    # Sin reintentos internos de _request (que duermen de verdad): el 429 sube
+    # como MLLimiteInterno y lo reintenta neto_ml con su propia espera.
+    LIMITE_PENDIENTE[0] = 0
+    max_429 = ml_client.MAX_REINTENTOS_429
+    ml_client.MAX_REINTENTOS_429 = 0
+    LIMITE_429[0] = 1
+    esperas = []
+    try:
+        billing = neto_ml.traer_billing([O1["id"]], espera=esperas.append)
+    finally:
+        ml_client.MAX_REINTENTOS_429 = max_429
+    ok(O1["id"] in billing and LIMITE_429[0] == 0 and esperas == [3],
+       "429 real de facturación (tras los reintentos de ml_client) también se reintenta")
+    LIMITE_429[0] = 0
 
     # Saturación continua: la revisión se corta tras 2 lotes seguidos, no insiste.
     LIMITE_PENDIENTE[0] = 10 ** 6

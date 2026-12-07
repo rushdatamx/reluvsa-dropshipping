@@ -417,6 +417,10 @@ def get(path: str, params: Optional[dict] = None, headers: Optional[dict] = None
         return resp.json()
     if _es_limite_interno(resp):
         raise MLLimiteInterno(f"GET {path} respondió 400 (límite interno de ML)")
+    if resp.status_code == 429:
+        # _request ya agotó sus reintentos de 429: se reporta como límite para que
+        # el llamador pueda esperar más (MLLimiteInterno sigue siendo un MLError).
+        raise MLLimiteInterno(f"GET {path} respondió 429 (límite de tasa de ML)")
     raise MLError(f"GET {path} respondió {resp.status_code}")
 
 

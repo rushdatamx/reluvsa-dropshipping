@@ -139,7 +139,7 @@ ningún campo** (verificado contra 10 endpoints con las ventas de Gaby: 270.05 y
 calcula en `services/neto_ml.py` con los **movimientos de la API de facturación**
 (`GET /billing/integration/group/ML/order/details?order_ids=…`, lotes de 50):
 
-`total_amount − reembolsos − Σ CHARGE (CV, CXD) + Σ BONUS − retenciones ISR/IVA + envío pagado por el comprador`
+`total_amount − reembolsos − Σ CHARGE (CV, CXD) + Σ BONUS − retenciones ISR/IVA (sólo pagos no rechazados) − cupones del vendedor + envío pagado por el comprador`
 
 🔴 **Ya NO es `net_received_amount` de `/collections`** (la fuente del 2026-08-10): a veces
 no resta el cargo de envío (326.05 vs 270.05) y nunca suma el pago aparte del envío del
@@ -147,7 +147,7 @@ comprador (156.26 vs 235.26). `/collections` sólo da un valor **provisional**
 (`total_neto_fuente='provisional'`) cuando la orden tiene comisión y facturación aún no la
 publica. Columna `ventas_ml.total_neto`; convive con `total` (= `total_amount`).
 
-🔴 **Reglas fijadas en `test_total_neto_billing.py` (26/26) y `test_sync_ml_e2e.py`:**
+🔴 **Reglas fijadas en `test_total_neto_billing.py` (31/31) y `test_sync_ml_e2e.py`:**
 1. `total` se CONSERVA intacto (decisión de Mario: referencia).
 2. El upsert usa `COALESCE(?, total_neto)`: un fallo de facturación no borra un neto bueno.
 3. Sin dato confiable → **NULL, nunca 0.0** ni el total bruto.
@@ -156,10 +156,13 @@ publica. Columna `ventas_ml.total_neto`; convive con `total` (= `total_amount`).
 5. El 429 de facturación llega disfrazado de **400** (`[ML_DETAILS_BY_ORDER][429]`) →
    `ml_client.MLLimiteInterno`, que se reintenta con espera. No refresca el token.
 6. **El neto va en su PROPIO `try/except`**: un fallo suyo no cuesta la venta ni el envío.
-7. El CXD se publica horas DESPUÉS de la venta → `sync_ml._revisar_netos_recientes`
+7. 🔴 **Retenciones sólo de pagos NO rechazados** (cada intento rechazado las repite en
+   facturación) y **cupón del vendedor (`/discounts` type=coupon) SÍ se resta**; la oferta de
+   precio (type=discount) NO, ya viene en `total_amount`.
+8. El CXD se publica horas DESPUÉS de la venta → `sync_ml._revisar_netos_recientes`
    re-consulta 1 vez/día los últimos 10 días (con heartbeat por lote).
 
-Histórico: recalculado **sólo desde el 2026-11-01** (decisión de Mario) con
+Histórico: recalculado **sólo desde el 2026-12-01** (decisión de Mario) con
 `scripts/recalcular_total_neto.py` (simula por defecto; `--aplicar` con la sync automática
 apagada). Lo anterior queda con el valor viejo. Detalle → `docs/total-neto-billing.md`.
 

@@ -38,6 +38,7 @@ REINTENTOS_LIMITE = 4
 ESPERA_BASE_SEG = 3
 # Lotes seguidos agotando los reintentos por saturación antes de cortar la revisión.
 CORTE_SATURACION_LOTES = 2
+PAUSA_ENTRE_LOTES_SEG = 1
 
 FUENTE_BILLING = "billing"
 FUENTE_PROVISIONAL = "provisional"
@@ -45,6 +46,7 @@ FUENTE_PROVISIONAL = "provisional"
 # Pagos que movieron dinero de verdad. Los demás (pending, rejected, cancelled…)
 # no cuentan como ingreso.
 _ESTADOS_PAGO_CON_DINERO = {"approved", "refunded", "partially_refunded", "charged_back"}
+_ESTADOS_PAGO_SIN_DINERO = {"rejected", "cancelled", "pending", "in_process"}
 
 
 # ---------------------------------------------------------------------------
@@ -117,6 +119,11 @@ def desglose_billing(billing: Optional[dict]) -> dict:
             envio_comprador = max(envio_comprador,
                                   float((d.get("shipping_info") or {}).get("receiver_shipping_cost") or 0))
     for p in (billing or {}).get("payment_info") or []:
+        # Cada intento de pago RECHAZADO repite sus retenciones en facturación;
+        # sólo retiene ML sobre el pago que entró (2000019919486214: 2 intentos,
+        # restarlas dos veces daba 282.38 en vez de 328.08).
+        if p.get("status") in _ESTADOS_PAGO_SIN_DINERO:
+            continue
         for t in p.get("tax_details") or []:
             impuestos += float(t.get("original_amount") or 0) - float(t.get("refunded_amount") or 0)
     return {
@@ -148,20 +155,26 @@ def tiene_cargo_por_venta(order: dict) -> bool:
 
 
 def calcular_neto(ingresos: Optional[float], billing: Optional[dict], pagos_envio: float,
-                  cargo_pendiente: bool, neto_provisional: Optional[float]) -> Tuple[Optional[float], Optional[str]]:
+                  cargo_pendiente: bool, neto_provisional: Optional[float],
+                  cupones_vendedor: float = 0.0) -> Tuple[Optional[float], Optional[str]]:
     """(monto, fuente). Devuelve (None, None) si no hay dato confiable: el
-    llamador conserva lo que ya había (nunca se escribe 0.0 por falta de dato)."""
+    llamador conserva lo que ya había (nunca se escribe 0.0 por falta de dato).
+
+    `cupones_vendedor`: cupones que paga el vendedor. NO vienen restados en
+    total_amount ni en facturación, pero ML los descuenta del pago."""
     if ingresos is None:
         return None, None
+    if ingresos <= 0:
+        cupones_vendedor = 0.0   # venta reembolsada: no hay pago del que descontar
     if not billing:
         if cargo_pendiente:
             # ML ya dijo que hay comisión pero facturación aún no la publica.
             if neto_provisional is None:
                 return None, None
             return round(neto_provisional, 2), FUENTE_PROVISIONAL
-        return round(ingresos + pagos_envio, 2), FUENTE_BILLING
+        return round(ingresos - cupones_vendedor + pagos_envio, 2), FUENTE_BILLING
     d = desglose_billing(billing)
-    neto = ingresos - d["cargos"] + d["bonos"] - d["impuestos"] + pagos_envio
+    neto = ingresos - d["cargos"] + d["bonos"] - d["impuestos"] - cupones_vendedor + pagos_envio
     return round(neto, 2), FUENTE_BILLING
 
 
@@ -180,6 +193,20 @@ def _neto_collections(order: dict, cuenta_ml: str) -> Optional[float]:
     return round(sum(nets), 2) if nets else None
 
 
+def traer_cupones_vendedor(oid, cuenta_ml: str = "principal") -> float:
+    """Σ de cupones (type='coupon') que financia el vendedor, de
+    /orders/{id}/discounts. Los descuentos type='discount' (oferta de precio) NO
+    cuentan: ya vienen restados en total_amount (venta 1 de Gaby: 26.70)."""
+    data = ml_client.get_opcional(f"/orders/{oid}/discounts", cuenta_ml=cuenta_ml) or {}
+    total = 0.0
+    for d in data.get("details") or []:
+        if d.get("type") != "coupon":
+            continue
+        for it in d.get("items") or []:
+            total += float((it.get("amounts") or {}).get("seller") or 0)
+    return round(total, 2)
+
+
 def neto_de_orden(order: dict, billing: Optional[dict], seller_id: Optional[str],
                   cuenta_ml: str = "principal") -> Tuple[Optional[float], Optional[str]]:
     """Calcula el Total de una orden con su resultado de facturación ya traído
@@ -194,7 +221,13 @@ def neto_de_orden(order: dict, billing: Optional[dict], seller_id: Optional[str]
             pagos_envio = traer_pagos_envio(ship_id, seller_id, cuenta_ml)
     cargo_pendiente = not billing and tiene_cargo_por_venta(order)
     provisional = _neto_collections(order, cuenta_ml) if cargo_pendiente else None
-    return calcular_neto(ingresos, billing, pagos_envio, cargo_pendiente, provisional)
+    # Cupón del vendedor: sólo se consulta si la orden lo anuncia (o si no se
+    # conocen sus tags, como en la re-consulta diaria armada desde la BD).
+    tags = order.get("tags")
+    cupones = 0.0
+    if not cargo_pendiente and ingresos > 0 and (tags is None or "order_has_discount" in tags):
+        cupones = traer_cupones_vendedor(order.get("id"), cuenta_ml)
+    return calcular_neto(ingresos, billing, pagos_envio, cargo_pendiente, provisional, cupones)
 
 
 # ---------------------------------------------------------------------------
@@ -247,6 +280,8 @@ def recalcular_netos(filas: list, cuenta_ml: str, seller_id: Optional[str], trae
 
     for i in range(0, len(filas), LOTE_BILLING):
         lote = filas[i:i + LOTE_BILLING]
+        if i:
+            espera(PAUSA_ENTRE_LOTES_SEG)   # facturación tiene un límite de tasa estricto
         try:
             billing = traer_billing([f["num_venta_origen"] for f in lote], cuenta_ml, espera)
             saturados_seguidos = 0

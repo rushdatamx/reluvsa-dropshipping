@@ -10,13 +10,13 @@ Antes de --aplicar (Trampa 5 del CLAUDE.md):
   1. Apagar la sync automática:  POST /api/ml/sync-auto {"activo": false}
   2. Correr este script en primer plano dentro del contenedor:
        railway ssh --service reluvsa-dropshipping \\
-         "cd /app && /opt/venv/bin/python scripts/recalcular_total_neto.py --desde 2026-11-01 --aplicar"
+         "cd /app && /opt/venv/bin/python scripts/recalcular_total_neto.py --desde 2026-12-01 --aplicar"
   3. Volver a encender la sync automática.
 
-Decisión de Mario (2026-12-07): recalcular sólo desde el 2026-11-01.
+Decisión de Mario (2026-12-07): recalcular sólo desde el 2026-12-01.
 
 Uso:
-  python scripts/recalcular_total_neto.py --desde 2026-11-01 [--cuenta principal|secundaria|todas]
+  python scripts/recalcular_total_neto.py --desde 2026-12-01 [--cuenta principal|secundaria|todas]
                                           [--hasta AAAA-MM-DD] [--limite N] [--aplicar]
 """
 import argparse

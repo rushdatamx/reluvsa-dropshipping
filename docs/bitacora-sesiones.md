@@ -3351,5 +3351,12 @@ ventas siguen en "Pagado" en el portal aunque ML registró `cancel_sale`.
   `test_sync_automatica` y `test_poda_notificaciones`. Otras 8 suites (`cauplas_e2e`,
   `paso0`, `fecha_factura_venta`, etc.) **ya fallaban antes** de este cambio por
   esquema/paths; no tienen relación.
-- **Decisión de Mario:** recalcular el histórico sólo desde el 2026-11-01.
+- **Decisión de Mario:** primero se planteó recalcular desde el 2026-11-01; luego se acotó a **sólo diciembre (desde el 2026-12-01)**. Las 2 ventas de Gaby son de noviembre (25 y 30), así que el recálculo no las corrige.
 - Contrato completo: `docs/total-neto-billing.md`.
+- **Simulación de diciembre en producción (no escribió nada):** sirvió para encontrar dos
+  huecos de la fórmula, ya corregidos con regresión (31/31):
+  - intentos de pago **rechazados** repetían las retenciones en facturación;
+  - los **cupones del vendedor** (`/orders/{id}/discounts`, type=coupon) no se restaban.
+  - Además, el **429 real** de facturación (no sólo el disfrazado de 400) ahora se reintenta
+    y hay 1 s de pausa entre lotes.
+  - Las ventas que daban 0.00 eran canceladas y reembolsadas en ML: es correcto.

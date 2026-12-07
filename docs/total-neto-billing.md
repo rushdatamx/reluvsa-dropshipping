@@ -2,7 +2,7 @@
 
 > 2026-12-07. Reemplaza la fuente anterior (`net_received_amount` de `/collections`,
 > 2026-08-10). Código: `backend/services/neto_ml.py`. Regresión:
-> `backend/scripts/test_total_neto_billing.py` (26/26).
+> `backend/scripts/test_total_neto_billing.py` (31/31).
 
 ## 1. El problema que reportó Gaby
 
@@ -31,9 +31,21 @@ inconsistente:
 total_neto = total_amount − reembolsos                              (ingresos por productos)
            − Σ CHARGE   de facturación (CV = venta, CXD = envío, …)
            + Σ BONUS    de facturación (BV, BXD = anulación de cargos)
-           − Σ retenciones ISR/IVA   (payment_info[].tax_details: original − refunded)
+           − Σ retenciones ISR/IVA   (payment_info[].tax_details: original − refunded,
+                                      SÓLO de pagos no rechazados)
+           − Σ cupones del vendedor  (/orders/{id}/discounts, type='coupon', amounts.seller)
            + Σ pagos de envío del comprador (/shipments/{id}/payments, aprobados, del seller)
 ```
+
+Dos ajustes salieron de la simulación de diciembre en producción:
+- **Intentos de pago rechazados:** facturación repite las retenciones por cada intento.
+  Se cuentan sólo las del pago que entró. Ej. 2000019919486214: 328.08, no 282.38.
+- **Cupones del vendedor:** no vienen restados en `total_amount` ni en facturación, pero ML
+  los descuenta del pago. Ej. 2000019924594504: 688.61 − 20 = 668.61. Las **ofertas de
+  precio** (`type='discount'`) **no** se restan, porque ya están en `total_amount` (venta 1
+  de Gaby: 26.70). `/discounts` sólo se consulta si la orden trae la etiqueta
+  `order_has_discount`.
+- Las ventas canceladas y reembolsadas dan **0.00**: ML devolvió el dinero.
 
 | Concepto | Venta 1 | Venta 2 |
 |---|---|---|
@@ -79,12 +91,12 @@ es igual a los ingresos (1,209.52). Gaby lo confirmó.
 
 ## 7. Recálculo del histórico
 
-Decisión de Mario: **sólo desde el 2026-11-01**.
+Decisión de Mario: **sólo desde el 2026-12-01**.
 
 ```bash
 # 1) simulación (no escribe)
 railway ssh --service reluvsa-dropshipping \
-  "cd /app && /opt/venv/bin/python -u scripts/recalcular_total_neto.py --desde 2026-11-01"
+  "cd /app && /opt/venv/bin/python -u scripts/recalcular_total_neto.py --desde 2026-12-01"
 # 2) apagar sync automática → --aplicar → volver a encenderla (Trampa 5)
 ```
 
