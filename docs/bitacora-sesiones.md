@@ -3366,3 +3366,10 @@ ventas siguen en "Pagado" en el portal aunque ML registró `cancel_sale`.
   - Además, el **429 real** de facturación (no sólo el disfrazado de 400) ahora se reintenta
     y hay 1 s de pausa entre lotes.
   - Las ventas que daban 0.00 eran canceladas y reembolsadas en ML: es correcto.
+
+**Recálculo aplicado (2026-12-07):** `recalcular_total_neto.py --desde 2026-12-01 --cuenta todas
+--aplicar`, con la sync automática apagada en ambas cuentas y encendida al terminar. Principal:
+1,279 revisadas, 67 corregidas (sobre todo canceladas/reembolsadas → 0.00), 0 errores. Secundaria:
+244 revisadas, 1 corregida (la sync ya había corregido el resto con la fórmula nueva), 0 errores.
+Diciembre queda con `total_neto_fuente='billing'` en 1,278 + 243 ventas (1 sin dato por cuenta).
+Las 2 ventas de Gaby (noviembre) quedan fuera por decisión de Mario.
