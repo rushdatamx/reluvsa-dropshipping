@@ -3319,3 +3319,37 @@ ventas siguen en "Pagado" en el portal aunque ML registró `cancel_sale`.
 - **Lentitud:** `cruzar_variantes` recorría TODAS las publicaciones por variante. Indexado por SKU: GONHER 94 s → 0.8 s, DIFIRSA 22 s → 0.2 s, resultados idénticos (hash). Antes: (VAZLO local sin reporte ML:
   5.5 s). Otros endpoints `async def` de subida (facturas, uploads) tienen el mismo riesgo.
 - **Decisión de Mario:** las demás subidas `async def` se dejan como están; se revisan sólo si el portal vuelve a trabarse (tarea Baja en el tablero de `CLAUDE.md`).
+
+## 2026-12-07 — "Total (MXN)" equivocado: se calcula con la API de facturación
+
+- **Reporte de Gaby:** pack 2000016376128717 decía 326.05 y ML muestra 270.05;
+  pack 2000016261885023 decía 156.26 y ML muestra 235.26 (ML cobra $79 de envío y luego
+  los regresa).
+- **Investigación (sólo GET, token vigente y sin refresh):** se revisaron 10 endpoints y
+  ninguno trae el Total exacto. `net_received_amount` es inconsistente: en la venta 1 no
+  restaba el cargo de envío (CXD $56) y en la venta 2 sí lo restaba ($146.60), pero no
+  sumaba el pago aparte del comprador ($79, visible en `/shipments/{id}/payments`). La API de
+  facturación (`/billing/integration/group/ML/order/details`) trae CV, CXD, BONUS y las
+  retenciones ISR/IVA. Con eso la fórmula da **270.05 y 235.26 al centavo**.
+- **Muestra de noviembre:** 18 de 20 ventas no traen comisión ni retenciones (facturación
+  vacía, `sale_fee` nulo). Gaby confirmó que el Total es igual al bruto (ej. 1,209.52).
+- **Carritos:** en 3 packs reales de 2 órdenes, el CXD aparece en una sola orden. El envío
+  del comprador se suma sólo en esa orden.
+- **Gotchas de la investigación:**
+  - el 429 interno de facturación llega como 400;
+  - un script llamado `inspect.py` tapa el módulo estándar de Python;
+  - `pkill -f patrón` dentro de `railway ssh` se mata a sí mismo;
+  - por `railway ssh`, la salida de Python sin `-u` se queda en buffer.
+- **Implementado:**
+  - `services/neto_ml.py` (fórmula + lotes de facturación + recálculo);
+  - `ml_client.MLLimiteInterno`;
+  - en la sync, facturación una vez por página y re-consulta diaria de los últimos 10 días;
+  - columnas `total_neto_fuente` y `total_neto_revisado_en`;
+  - `scripts/recalcular_total_neto.py`;
+  - `test_total_neto_billing.py` (26/26).
+- **Pruebas:** también pasan `test_sync_ml_e2e`, `test_ml_client_solo_lectura`,
+  `test_sync_automatica` y `test_poda_notificaciones`. Otras 8 suites (`cauplas_e2e`,
+  `paso0`, `fecha_factura_venta`, etc.) **ya fallaban antes** de este cambio por
+  esquema/paths; no tienen relación.
+- **Decisión de Mario:** recalcular el histórico sólo desde el 2026-11-01.
+- Contrato completo: `docs/total-neto-billing.md`.

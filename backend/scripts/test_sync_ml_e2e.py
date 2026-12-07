@@ -54,7 +54,7 @@ STORES = [
 
 
 def _order(oid, sku, title, store_id, ship_id, status="paid", tags=None, qty=1, total=100.0,
-           pagos=None):
+           pagos=None, sale_fee=None):
     return {
         "id": oid,
         "status": status,
@@ -65,25 +65,34 @@ def _order(oid, sku, title, store_id, ship_id, status="paid", tags=None, qty=1, 
             "item": {"seller_sku": sku, "title": title},
             "quantity": qty,
             "stock": {"store_id": store_id},
+            "sale_fee": sale_fee,
         }],
         "shipping": {"id": ship_id} if ship_id else {},
-        "payments": [{"id": p} for p in (pagos or [])],
+        "payments": [{"id": p, "status": "approved", "transaction_amount_refunded": 0.0}
+                     for p in (pagos or [])],
     }
 
 
 ORDEN_A = _order("3000001", "9025125-Z", "Anillo Reluctor Cigueñal Aveo", "101", "SHIP-A", qty=2, total=350.5,
-                 pagos=["PAY-1"])
+                 pagos=["PAY-1"], sale_fee=60.0)
 ORDEN_B = _order("3000002", "MTZ-001", "Filtro de aire genérico", "100", "SHIP-B", tags=["delivered"],
-                 pagos=["PAY-2A", "PAY-2B"])   # venta en mensualidades: los netos se SUMAN
+                 pagos=["PAY-2A", "PAY-2B"])   # sin comisión: Total = ingresos
 ORDEN_C = _order("3000003", "KR-1095WP", "Bomba de agua KeepOnGreen", "105", None,
-                 pagos=["PAY-3"])              # su collection no trae neto → NULL, no 0.0
+                 pagos=["PAY-3"], sale_fee=20.0)  # comisión sin publicar y collection sin neto → NULL
 
-# El "Total (MXN)" que ve Gaby: net_received_amount de /collections/{payment_id}.
-# NO se calcula restando cargos: los impuestos no vienen en la Orders API.
+# El "Total (MXN)" que ve Gaby se calcula con la API de FACTURACIÓN (services/neto_ml.py):
+# ingresos − cargos + bonificaciones − retenciones + envío pagado por el comprador.
+# /collections sólo da el valor PROVISIONAL mientras facturación no publica la comisión.
+BILLING = {
+    "3000001": {"order_id": 3000001,
+                "payment_info": [{"tax_details": [{"original_amount": 9.0, "refunded_amount": 0},
+                                                   {"original_amount": 27.88, "refunded_amount": 0}]}],
+                "details": [{"charge_info": {"detail_type": "CHARGE", "detail_sub_type": "CV",
+                                             "detail_amount": 60.0}}]},
+}
+BILLING_CAIDO = [False]
 COLLECTIONS = {
-    "PAY-1": {"net_received_amount": 253.62},
-    "PAY-2A": {"net_received_amount": 40.0},
-    "PAY-2B": {"net_received_amount": 30.25},
+    "PAY-1": {"net_received_amount": 999.0},   # NO debe usarse: facturación manda
     "PAY-3": {"net_received_amount": None},
 }
 
@@ -131,6 +140,12 @@ def _handler(request: httpx.Request) -> httpx.Response:
         oid = path.split("/")[2]
         ship = SHIPMENTS.get(oid)
         return httpx.Response(200, json=ship) if ship else httpx.Response(404, json={})
+    if path == "/billing/integration/group/ML/order/details":
+        if BILLING_CAIDO[0]:
+            return httpx.Response(500, json={"message": "boom"})
+        ids = params.get("order_ids", "").split(",")
+        res = [BILLING[i] for i in ids if i in BILLING]
+        return httpx.Response(200, json={"results": res, "total": len(res)})
     if path.startswith("/collections/"):
         pid = path.split("/")[2]
         col = COLLECTIONS.get(pid)
@@ -220,14 +235,14 @@ def main():
     ok(vc is not None and eb is not None, "venta sin envío y envío MATRIZ existen")
 
     # --- "Total (MXN)": el neto que ML deposita (pedido de Gaby 2026-08-10) ---
-    ok(va["total_neto"] == 253.62,
-       "total_neto = net_received_amount de /collections (NO se calcula restando cargos)")
+    ok(va["total_neto"] == 253.62 and va["total_neto_fuente"] == "billing",
+       "total_neto con FACTURACIÓN: 350.50 − 60.00 − 36.88 = 253.62 (no el 999 de /collections)")
     ok(va["total"] == 350.5 and va["total_neto"] == 253.62,
        "`total` (ingresos por productos) se CONSERVA junto al neto, no se sustituye")
-    ok(vb["total_neto"] == 70.25,
-       "venta con 2 pagos (mensualidades): los netos se SUMAN (40.0 + 30.25)")
+    ok(vb["total_neto"] == 100.0,
+       "venta sin comisión ni retenciones en facturación: Total = ingresos")
     ok(vc["total_neto"] is None,
-       "collection sin neto → NULL, NUNCA 0.0 (un 0.0 se leería como 'no dejó nada')")
+       "comisión sin publicar y sin dato provisional → NULL, NUNCA 0.0")
 
     ok(ea["num_venta_ml"] == "3000001" and ea["match_cruce_confianza"] == 1.0,
        "cruce venta↔envío DIRECTO por ID con confianza 1.0")
@@ -290,8 +305,7 @@ def main():
     with database.get_db() as conn:
         neto_previo = conn.execute(
             "SELECT total_neto FROM ventas_ml WHERE num_venta='3000001'").fetchone()["total_neto"]
-    guardado = COLLECTIONS["PAY-1"]
-    COLLECTIONS["PAY-1"] = {"net_received_amount": None}   # ML deja de mandarlo
+    BILLING_CAIDO[0] = True   # facturación deja de responder
     try:
         _correr_sync("incremental")
         with database.get_db() as conn:
@@ -299,7 +313,7 @@ def main():
         ok(neto_previo == 253.62 and v["total_neto"] == 253.62,
            "COALESCE: un neto ya guardado NO se pisa con NULL en una corrida posterior")
     finally:
-        COLLECTIONS["PAY-1"] = guardado
+        BILLING_CAIDO[0] = False
 
     # --- Un fallo del neto NO puede costar la venta ni el envío ---
     # El neto es un dato de reporte; venta y envío son el dato de negocio. Si
@@ -307,20 +321,17 @@ def main():
     with database.get_db() as conn:
         conn.execute("UPDATE ventas_ml SET total_neto=NULL WHERE num_venta='3000001'")
         conn.execute("DELETE FROM envios_colecta WHERE num_envio='SHIP-A'")
-    original = COLLECTIONS.pop("PAY-1")
+    BILLING_CAIDO[0] = True   # fallo duro (500) de facturación
     try:
-        # Sin fixture, el handler responde 404 → get_opcional devuelve None.
-        # Se fuerza el caso duro (500) para ejercitar el try/except del sync.
-        COLLECTIONS["PAY-1"] = "BOOM"
         _correr_sync("incremental")
         with database.get_db() as conn:
             v = conn.execute("SELECT * FROM ventas_ml WHERE num_venta='3000001'").fetchone()
             e = conn.execute("SELECT * FROM envios_colecta WHERE num_envio='SHIP-A'").fetchone()
         ok(v is not None and v["total"] == 350.5 and v["total_neto"] is None,
-           "si /collections falla: la VENTA se guarda igual, con total_neto NULL")
-        ok(e is not None, "si /collections falla: el ENVÍO tampoco se pierde")
+           "si facturación falla: la VENTA se guarda igual, con total_neto NULL")
+        ok(e is not None, "si facturación falla: el ENVÍO tampoco se pierde")
     finally:
-        COLLECTIONS["PAY-1"] = original
+        BILLING_CAIDO[0] = False
 
     print("\n🎉 E2E DEL SYNC ML COMPLETO — TODO PASÓ")
 

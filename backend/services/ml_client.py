@@ -94,6 +94,30 @@ class MLRecursoNoAutorizado(MLError):
     """
 
 
+class MLLimiteInterno(MLError):
+    """Límite de tasa de un servicio interno de ML que llega disfrazado de 400.
+
+    La API de facturación (/billing/integration/...) responde
+    ``400 {"message": "Error getting data from [REPORTING_CORE_API]...[429]"}``
+    cuando su backend interno está saturado. No es un error del request: se puede
+    reintentar con espera. Se separa del MLError genérico para que el llamador
+    decida reintentar sin tocar la allowlist ni el reintento de 429 de _request.
+    """
+
+
+def _es_limite_interno(resp: httpx.Response) -> bool:
+    """True sólo ante el 400 cuyo mensaje delata un 429 de un servicio interno."""
+    if resp.status_code != 400:
+        return False
+    try:
+        body = resp.json()
+    except ValueError:
+        return False
+    if not isinstance(body, dict):
+        return False
+    return "[429]" in str(body.get("message") or "")
+
+
 def _es_permiso_negado(resp: httpx.Response) -> bool:
     """True sólo ante el 401 de permiso por recurso; cualquier otro 401 refresca."""
     if resp.status_code != 401:
@@ -391,6 +415,8 @@ def get(path: str, params: Optional[dict] = None, headers: Optional[dict] = None
 
     if resp.status_code in (200, 206):
         return resp.json()
+    if _es_limite_interno(resp):
+        raise MLLimiteInterno(f"GET {path} respondió 400 (límite interno de ML)")
     raise MLError(f"GET {path} respondió {resp.status_code}")
 
 

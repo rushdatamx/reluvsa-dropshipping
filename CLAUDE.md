@@ -118,7 +118,7 @@ venta si está cruzado directo a ella *o* si comparten `pack_id`. Condición can
 `services/envio_pack.py::ENVIO_CUBRE_VENTA` (la usan el listado/CSV de Ventas, los 5 pasos del
 matcher, el paso 0 de KIM, detalle e incidencias).
 
-🔴 **3 reglas fijadas en `test_envio_pack_carrito.py` (24/24) — no rediseñarlo de otro modo:**
+🔴 **3 reglas fijadas en `test_envio_pack_carrito.py` (26/26) — no rediseñarlo de otro modo:**
 1. **Se propaga el VÍNCULO, no la FILA.** Duplicar filas de `envios_colecta` rompe el SLA
    (`COUNT(*)` sobre esa tabla): un carrito de 6 tarde pesaría 6 veces. Gaby lo pidió explícito
    (*"como 1 retraso"*).
@@ -132,29 +132,36 @@ comparten fecha al segundo, así que sin el desempate por `num_venta` devolvía 
 entre corridas. 🔴 Sólo **43 de 918** ventas de carrito traen bodega — sin bodega no cruzan
 factura. Detalle → `docs/bug-a-envio-carrito.md`.
 
-### ⭐ "Total (MXN)" = el neto que ML deposita
+### ⭐ "Total (MXN)" = el neto que ML deposita (fuente CAMBIADA 2026-12-07)
 
-Es lo que RELUVSA **recibe**, ya restados cargos/envíos/impuestos. Se toma **ya restado** de ML:
-`net_received_amount` de `GET /collections/{payment_id}` (el `payment_id` sale de
-`order.payments[].id`). Columna `ventas_ml.total_neto`, poblada en el upsert del sync.
+Es lo que RELUVSA **recibe**, ya restados cargos/envíos/impuestos. 🔴 **ML NO lo manda en
+ningún campo** (verificado contra 10 endpoints con las ventas de Gaby: 270.05 y 235.26). Se
+calcula en `services/neto_ml.py` con los **movimientos de la API de facturación**
+(`GET /billing/integration/group/ML/order/details?order_ids=…`, lotes de 50):
 
-🔴 **NO reconstruir la resta a mano: los IMPUESTOS no existen en la Orders API** (`order.taxes`
-viene null). Calcularlo con los campos de la orden inflaría el monto ~$162 en TODAS las filas,
-en silencio. Convive con `total` (= `total_amount`, "ingresos por productos"): son dos columnas,
-no una sustitución.
+`total_amount − reembolsos − Σ CHARGE (CV, CXD) + Σ BONUS − retenciones ISR/IVA + envío pagado por el comprador`
 
-🔴 **6 trampas fijadas en `test_sync_ml_e2e.py` (27/27):**
+🔴 **Ya NO es `net_received_amount` de `/collections`** (la fuente del 2026-08-10): a veces
+no resta el cargo de envío (326.05 vs 270.05) y nunca suma el pago aparte del envío del
+comprador (156.26 vs 235.26). `/collections` sólo da un valor **provisional**
+(`total_neto_fuente='provisional'`) cuando la orden tiene comisión y facturación aún no la
+publica. Columna `ventas_ml.total_neto`; convive con `total` (= `total_amount`).
+
+🔴 **Reglas fijadas en `test_total_neto_billing.py` (26/26) y `test_sync_ml_e2e.py`:**
 1. `total` se CONSERVA intacto (decisión de Mario: referencia).
-2. El upsert usa `COALESCE(?, total_neto)` — un pago sin el dato no borra un neto bueno.
-3. Si ningún pago trae el dato se guarda **NULL, nunca 0.0** (un 0.0 miente).
-4. Una venta con varios pagos → se **suman**.
-5. `get_opcional`, no `get`: un pago sin collection no debe tumbar la sync.
-6. **El neto va en su PROPIO `try/except`** — dentro del de `_traer_envio`, un 403/500 de
-   `/collections` descartaba la orden entera (ni venta ni envío).
+2. El upsert usa `COALESCE(?, total_neto)`: un fallo de facturación no borra un neto bueno.
+3. Sin dato confiable → **NULL, nunca 0.0** ni el total bruto.
+4. **Carrito:** el CXD vive en UNA sola orden del pack; el envío del comprador se suma sólo
+   en esa orden (si no, se contaría N veces).
+5. El 429 de facturación llega disfrazado de **400** (`[ML_DETAILS_BY_ORDER][429]`) →
+   `ml_client.MLLimiteInterno`, que se reintenta con espera. No refresca el token.
+6. **El neto va en su PROPIO `try/except`**: un fallo suyo no cuesta la venta ni el envío.
+7. El CXD se publica horas DESPUÉS de la venta → `sync_ml._revisar_netos_recientes`
+   re-consulta 1 vez/día los últimos 10 días (con heartbeat por lote).
 
-**Sin backfill** (decisión de Mario): las ~58k ventas viejas muestran "—" y se pueblan solas
-hacia adelante. Detalle (verificación al centavo, el desglose de Gaby) → `docs/bitacora-sesiones.md`
-y [[project_total_neto_ml]].
+Histórico: recalculado **sólo desde el 2026-11-01** (decisión de Mario) con
+`scripts/recalcular_total_neto.py` (simula por defecto; `--aplicar` con la sync automática
+apagada). Lo anterior queda con el valor viejo. Detalle → `docs/total-neto-billing.md`.
 
 ### Ventas canceladas: ocultas por default, NO borradas
 
@@ -600,7 +607,7 @@ bloque factura↔venta es `docs/estado-cruce-factura-venta.md` (leer ese primero
 | Fix de fecha + limpieza de los 243 cruces falsos | `docs/limpieza-cruces-falsos-persistidos.md`, `docs/hallazgo-cruce-factura-venta.md` |
 | # de venta de KIM (ceros de más + paso 0 del PDF) | `docs/paso0-num-venta-pdf-kim.md`, `docs/correccion-cruces-num-venta-kim.md` |
 | Kits por ID interno + un kit recibe TODOS sus componentes | `docs/kit-varios-conceptos.md` + §3 |
-| Total (MXN) neto | §3 "⭐ Total (MXN)" |
+| Total (MXN) neto (facturación, 2026-12-07) | §3 "⭐ Total (MXN)" + `docs/total-neto-billing.md` |
 | Canceladas ocultas por default | §3 "Ventas canceladas" |
 | Albarán por pack_id | §3 "⭐ El albarán cruza en DOS pasos" |
 
@@ -879,6 +886,7 @@ aplica a todo el archivo.
 | `docs/limpieza-cruces-falsos-persistidos.md` | El método para corregir cruces persistidos |
 | `docs/correccion-cruces-num-venta-kim.md` | Los 110 cruces corregidos con el # del PDF |
 | `docs/cruce-cauplas-num-venta-xml.md` | ⭐ Regla completa del # de venta timbrado por CAUPLAS; leer antes de tocar parser/matcher/backfill |
+| `docs/total-neto-billing.md` | ⭐ Antes de tocar `total_neto`, `services/neto_ml.py` o la API de facturación de ML |
 | `docs/devoluciones.md` | 📘 Guía interna de Devoluciones (archivos, flujo, API interna, reglas, pruebas); **leer primero** antes de cambiar la sección |
 | `docs/flujo-datos-api-devoluciones.md` | ⭐ Qué llega de ML para Devoluciones y cómo (endpoints → columnas, cifras reales, hallazgos H1–H6); leer antes de tocar `sync_devoluciones.py` |
 

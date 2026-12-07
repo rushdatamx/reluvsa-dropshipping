@@ -212,6 +212,7 @@ def main():
         # Tests que usan httpx.MockTransport para simular la API (nunca red real):
         backend_dir / "scripts" / "test_sync_ml_e2e.py",
         backend_dir / "scripts" / "test_sync_automatica.py",
+        backend_dir / "scripts" / "test_total_neto_billing.py",
         Path(__file__).resolve(),
     }
     infractores = []

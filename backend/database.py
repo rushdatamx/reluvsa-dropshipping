@@ -95,13 +95,16 @@ CREATE TABLE IF NOT EXISTS ventas_ml (
     pack_id TEXT,
     -- total_neto: el "Total (MXN)" que Gaby ve en el portal de ML = lo que RELUVSA
     -- recibe realmente, ya descontados cargos por venta, envíos e impuestos.
-    -- NO se calcula aquí: es `net_received_amount` de GET /collections/{payment_id},
-    -- o sea la resta que ML ya hizo. Reconstruirla a mano daría un número inflado
-    -- porque los IMPUESTOS no existen en la Orders API (order.taxes viene null y
-    -- payments[].taxes_amount en 0.0) — verificado contra las 2 ventas que aportó
-    -- Gaby el 2026-08-10. `total` (= total_amount, el precio del producto) se
-    -- conserva intacto al lado, como referencia.
+    -- ML NO lo manda en ningún campo: se calcula en services/neto_ml.py con los
+    -- MOVIMIENTOS de la API de facturación (cargos, bonificaciones, retenciones)
+    -- + el pago de envío del comprador (2026-12-07). 🔴 Ya NO es
+    -- `net_received_amount` de /collections: es inconsistente con el cargo de envío
+    -- (326.05 vs 270.05 real). `total` (= total_amount) se conserva al lado.
     total_neto REAL,
+    -- 'billing' = calculado con facturación · 'provisional' = facturación aún no
+    -- publicaba la comisión y se tomó /collections; se vuelve a consultar.
+    total_neto_fuente TEXT,
+    total_neto_revisado_en TEXT,
     fecha_subida TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     factura_adjunta_ml TEXT,
     devolucion_unidades INTEGER DEFAULT 0,
@@ -614,6 +617,7 @@ def init_database():
         _migrar_columna_logistica_devoluciones(cursor)
         _migrar_columna_pack_id(cursor)
         _migrar_columna_total_neto(cursor)
+        _migrar_columnas_fuente_neto(cursor)
         _migrar_columna_fecha_creacion_ml(cursor)
         _migrar_columna_logistic_type(cursor)
         _migrar_columna_num_venta_pdf(cursor)
@@ -971,6 +975,18 @@ def _migrar_columna_total_neto(cursor):
     if "total_neto" not in cols:
         cursor.execute("ALTER TABLE ventas_ml ADD COLUMN total_neto REAL")
         print("[migracion] ventas_ml.total_neto agregada.")
+
+
+def _migrar_columnas_fuente_neto(cursor):
+    """Migración idempotente (2026-12-07): de dónde salió `total_neto` y cuándo se
+    revisó. Ver services/neto_ml.py y docs/total-neto-billing.md."""
+    cols = {c["name"] for c in cursor.execute("PRAGMA table_info(ventas_ml)").fetchall()}
+    if "total_neto_fuente" not in cols:
+        cursor.execute("ALTER TABLE ventas_ml ADD COLUMN total_neto_fuente TEXT")
+        print("[migracion] ventas_ml.total_neto_fuente agregada.")
+    if "total_neto_revisado_en" not in cols:
+        cursor.execute("ALTER TABLE ventas_ml ADD COLUMN total_neto_revisado_en TEXT")
+        print("[migracion] ventas_ml.total_neto_revisado_en agregada.")
 
 
 def _migrar_columna_fecha_creacion_ml(cursor):

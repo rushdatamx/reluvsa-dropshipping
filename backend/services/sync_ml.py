@@ -31,7 +31,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional, Tuple
 
 from database import get_db
-from services import ml_client
+from services import ml_client, neto_ml
 from services.matcher import recruzar_conceptos_sin_match
 from services.parser_colecta import LUGAR_A_BODEGA, _resolver_proveedor, resolver_cruce_ventas
 
@@ -48,6 +48,11 @@ API_LOG_RETENCION_DIAS = 30
 # PDF/XML de facturas). Solo se podan las YA procesadas: el dato de negocio vive en
 # ventas_ml/envios_colecta, aquí queda únicamente el aviso ya consumido.
 NOTIF_RETENCION_DIAS = 30
+
+# Re-consulta diaria del "Total (MXN)" (services/neto_ml.py): ventas de los
+# últimos N días, porque el cargo de envío llega a facturación DESPUÉS de la venta.
+NETO_REVISION_DIAS = 10
+NETO_REVISION_HORAS = 24
 
 # Sync automática (scheduler de fondo). Sin esto, las ventas solo entran si
 # alguien aprieta "Sincronizar ahora" en el portal.
@@ -333,7 +338,41 @@ def _run_incremental(run_id: int, seller_id: str, inicio: datetime, stats: dict,
     _procesar_filtro(run_id, seller_id, {
         "order.date_last_updated.from": _iso_ml(desde),
     }, stats, cuenta_ml)
+    _revisar_netos_recientes(run_id, seller_id, inicio, stats, cuenta_ml)
     _finalizar(run_id, inicio, stats, cuenta_ml)
+
+
+def _revisar_netos_recientes(run_id: int, seller_id: str, inicio: datetime, stats: dict, cuenta_ml: str = "principal") -> None:
+    """Una vez al día: re-consulta en facturación las ventas de los últimos
+    NETO_REVISION_DIAS. ML publica el cargo de envío (CXD) horas después de la
+    venta y eso NO siempre cambia la orden, así que el incremental no la vuelve a
+    traer. Sin esto, la venta se quedaría con el Total sin el envío restado
+    (el caso 326.05 vs 270.05 de Gaby, 2026-12-07).
+
+    Nunca tumba la corrida: un error queda anotado y se reintenta al día siguiente."""
+    try:
+        with get_db() as conn:
+            ultima = get_config(conn, "neto_ultima_revision", cuenta_ml)
+        try:
+            if ultima and inicio - datetime.fromisoformat(ultima) < timedelta(hours=NETO_REVISION_HORAS):
+                return
+        except (ValueError, TypeError):
+            pass
+        desde = (inicio - timedelta(days=NETO_REVISION_DIAS)).strftime("%Y-%m-%d")
+        with get_db() as conn:
+            filas = neto_ml.ventas_a_recalcular(conn, cuenta_ml, desde, incluir_canceladas=False)
+        def _latido():
+            with get_db() as conn:
+                _tocar_run(conn, run_id, stats)
+        res = neto_ml.recalcular_netos(filas, cuenta_ml, seller_id, traer_orden=False, aplicar=True,
+                                       al_terminar_lote=_latido)
+        if res["errores"]:
+            _anotar_error(stats, f"revisión de netos: {res['errores']} con error; "
+                                 f"{(res['detalle_errores'] or [''])[-1]}")
+        with get_db() as conn:
+            set_config(conn, "neto_ultima_revision", inicio.isoformat(timespec="seconds"), cuenta_ml)
+    except Exception as e:
+        _anotar_error(stats, f"revisión de netos: {type(e).__name__}: {e}")
 
 
 # ---------------------------------------------------------------------------
@@ -356,29 +395,40 @@ def _procesar_filtro(run_id: int, seller_id: str, filtro: dict, stats: dict, cue
         page = ml_client.get("/orders/search", params=params, cuenta_ml=cuenta_ml)
         results = page.get("results") or []
 
+        # La facturación de la página entera en UNA llamada (lotes de 50). Si falla,
+        # el neto de la página queda sin escribir (se conserva el anterior), pero
+        # ventas y envíos se guardan igual: son el dato de negocio.
+        billing_pagina = None
+        if results:
+            try:
+                billing_pagina = neto_ml.traer_billing([o.get("id") for o in results], cuenta_ml)
+            except Exception as e:
+                _anotar_error(stats, f"facturación de la página: {type(e).__name__}: {e}")
+
         # 1) Traer de la API todo lo de esta página (sin BD abierta).
-        paquete = []  # (order, ship, sla, total_neto)
+        paquete = []  # (order, ship, sla, (total_neto, fuente))
         for order in results:
             stats["ordenes_vistas"] += 1
             try:
                 # El neto va en su PROPIO try: es un dato de reporte, y un fallo suyo
-                # (403/500 de /collections; get_opcional ya absorbe el 404) NO debe
-                # costar la venta ni el envío de esta orden, que son el dato de negocio.
-                try:
-                    total_neto = _traer_total_neto(order, cuenta_ml)
-                except Exception as e:
-                    total_neto = None
-                    _anotar_error(stats, f"neto orden {order.get('id')}: {type(e).__name__}: {e}")
-                paquete.append((order,) + _traer_envio(order, cuenta_ml) + (total_neto,))
+                # NO debe costar la venta ni el envío de esta orden.
+                neto = (None, None)
+                if billing_pagina is not None:
+                    try:
+                        neto = neto_ml.neto_de_orden(order, billing_pagina.get(str(order.get("id"))),
+                                                     seller_id, cuenta_ml)
+                    except Exception as e:
+                        _anotar_error(stats, f"neto orden {order.get('id')}: {type(e).__name__}: {e}")
+                paquete.append((order,) + _traer_envio(order, cuenta_ml) + (neto,))
             except Exception as e:
                 _anotar_error(stats, f"orden {order.get('id')}: {type(e).__name__}: {e}")
 
         # 2) Upsert de la página completa en una transacción corta.
         with get_db() as conn:
             stores = _cargar_stores(conn, cuenta_ml)
-            for order, ship, sla, total_neto in paquete:
+            for order, ship, sla, neto in paquete:
                 try:
-                    _procesar_orden(conn, order, ship, sla, stores, stats, total_neto, cuenta_ml)
+                    _procesar_orden(conn, order, ship, sla, stores, stats, neto, cuenta_ml)
                 except Exception as e:
                     _anotar_error(stats, f"upsert orden {order.get('id')}: {type(e).__name__}: {e}")
             _tocar_run(conn, run_id, stats)
@@ -400,34 +450,6 @@ def _traer_envio(order: dict, cuenta_ml: str = "principal") -> Tuple[Optional[di
     ship = ml_client.get(f"/orders/{order['id']}/shipments", cuenta_ml=cuenta_ml)
     sla = ml_client.get_opcional(f"/shipments/{ship_id}/sla", cuenta_ml=cuenta_ml)
     return ship, sla
-
-
-def _traer_total_neto(order: dict, cuenta_ml: str = "principal") -> Optional[float]:
-    """El "Total (MXN)" que Gaby ve en el portal de ML: lo que RELUVSA recibe ya
-    descontados cargos por venta, envíos e impuestos.
-
-    Es `net_received_amount` de GET /collections/{payment_id} — la resta que ML ya
-    hizo. NO se reconstruye a mano: los IMPUESTOS no están en la Orders API
-    (order.taxes viene null y payments[].taxes_amount en 0.0), así que calcularlo
-    con los campos de la orden daría un neto INFLADO en todas las filas (en la
-    venta que aportó Gaby, $162.20 de más). Además, si ML agrega un cargo nuevo,
-    el neto lo absorbe solo.
-
-    Una venta puede tener varios pagos (mensualidades, pagos parciales) → se suman.
-    Devuelve None si ningún pago trae el dato, para no escribir un 0.0 falso que
-    se leería como "esta venta no dejó nada".
-    """
-    nets = []
-    for pago in order.get("payments") or []:
-        pago_id = pago.get("id")
-        if not pago_id:
-            continue
-        # get_opcional: un pago sin collection (o ya archivado) no debe tumbar la
-        # sincronización de la venta — el resto de sus datos sigue siendo válido.
-        col = ml_client.get_opcional(f"/collections/{pago_id}", cuenta_ml=cuenta_ml)
-        if col and col.get("net_received_amount") is not None:
-            nets.append(col["net_received_amount"])
-    return round(sum(nets), 2) if nets else None
 
 
 def _anotar_error(stats: dict, msg: str) -> None:
@@ -474,13 +496,13 @@ def _mapear_estado(order: dict) -> Optional[str]:
 
 
 def _procesar_orden(conn, order: dict, ship: Optional[dict], sla: Optional[dict],
-                    stores: dict, stats: dict, total_neto: Optional[float] = None, cuenta_ml: str = "principal") -> None:
+                    stores: dict, stats: dict, neto: Optional[tuple] = None, cuenta_ml: str = "principal") -> None:
     receiver_name = None
     if ship:
         receiver_name = ((ship.get("receiver_address") or {}).get("receiver_name")
                          or (ship.get("destination") or {}).get("receiver_name"))
 
-    _upsert_venta_api(conn, order, stores, receiver_name, total_neto, cuenta_ml)
+    _upsert_venta_api(conn, order, stores, receiver_name, neto, cuenta_ml)
     stats["ventas_upsert"] += 1
 
     if ship and ship.get("id"):
@@ -498,10 +520,15 @@ def _deposito_de_orden(order: dict, stores: dict) -> Optional[str]:
 
 
 def _upsert_venta_api(conn, order: dict, stores: dict, receiver_name: Optional[str],
-                      total_neto: Optional[float] = None, cuenta_ml: str = "principal") -> None:
+                      neto: Optional[tuple] = None, cuenta_ml: str = "principal") -> None:
     """Upsert en ventas_ml con la misma semántica que parser_ventas_ml: UPDATE si
     existe / INSERT si no. NO toca `albaran` (viene del Excel de Gaby) y NO pisa
-    `comprador` con NULL (COALESCE: la API enmascara datos tarde o temprano)."""
+    `comprador` con NULL (COALESCE: la API enmascara datos tarde o temprano).
+
+    `neto` = (total_neto, fuente) de services/neto_ml.py. (None, None) conserva el
+    valor anterior: un fallo de facturación nunca borra un neto bueno."""
+    total_neto, neto_fuente = neto if neto else (None, None)
+    neto_revisado = datetime.utcnow().isoformat(timespec="seconds") if total_neto is not None else None
     num_venta_origen = str(order["id"])
     num_venta = num_venta_origen if cuenta_ml == "principal" else f"{cuenta_ml}::{num_venta_origen}"
     items = order.get("order_items") or []
@@ -536,18 +563,21 @@ def _upsert_venta_api(conn, order: dict, stores: dict, receiver_name: Optional[s
                                     estado=?,
                                     titulo=?, unidades=?, total=?, comprador=COALESCE(?, comprador),
                                     pack_id=COALESCE(?, pack_id),
-                                    total_neto=COALESCE(?, total_neto)
+                                    total_neto=COALESCE(?, total_neto),
+                                    total_neto_fuente=COALESCE(?, total_neto_fuente),
+                                    total_neto_revisado_en=COALESCE(?, total_neto_revisado_en)
                WHERE cuenta_ml=? AND num_venta_origen=?""",
             (sku, deposito, fecha_efectiva, fecha_creacion, estado, titulo, unidades, total, receiver_name,
-             pack_id, total_neto, cuenta_ml, num_venta_origen),
+             pack_id, total_neto, neto_fuente, neto_revisado, cuenta_ml, num_venta_origen),
         )
     else:
         conn.execute(
             """INSERT INTO ventas_ml (num_venta, num_venta_origen, cuenta_ml, sku, deposito, fecha_venta, fecha_creacion_ml,
-                                      estado, titulo, unidades, total, comprador, pack_id, total_neto)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                      estado, titulo, unidades, total, comprador, pack_id, total_neto,
+                                      total_neto_fuente, total_neto_revisado_en)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (num_venta, num_venta_origen, cuenta_ml, sku, deposito, fecha_efectiva, fecha_creacion, estado, titulo, unidades, total, receiver_name,
-             pack_id, total_neto),
+             pack_id, total_neto, neto_fuente, neto_revisado),
         )
 
 
