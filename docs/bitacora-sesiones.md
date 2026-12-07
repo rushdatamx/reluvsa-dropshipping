@@ -3354,12 +3354,15 @@ ventas siguen en "Pagado" en el portal aunque ML registró `cancel_sale`.
 - **Decisión de Mario:** primero se planteó recalcular desde el 2026-11-01; luego se acotó a **sólo diciembre (desde el 2026-12-01)**. Las 2 ventas de Gaby son de noviembre (25 y 30), así que el recálculo no las corrige.
 - Contrato completo: `docs/total-neto-billing.md`.
 - **Simulación de diciembre en producción (no escribió nada):** sirvió para encontrar dos
-  huecos de la fórmula, ya corregidos con regresión (31/31):
+  huecos de la fórmula, ya corregidos con regresión (32/32):
   - intentos de pago **rechazados** repetían las retenciones en facturación;
   - los **cupones cobrados al vendedor** no se restaban. La primera versión los tomó de
     `/orders/{id}/discounts`, y una 2ª simulación mostró decenas de −20 falsos: ese endpoint
-    lista cupones que ML no cobró. La regla buena es `coupon_amount > 0` en el pago →
-    `coupon_fee` de la collection.
+    lista cupones que ML no cobró. La 3ª simulación mostró que en los carritos `coupon_amount`
+    viene en 0 aunque ML sí cobró el cupón. La regla buena es el **`coupon_fee` de la
+    collection**, que se consulta si la orden trae `order_has_discount`.
+  - El resto de las diferencias de la secundaria son envíos pagados por el comprador que
+    ML devuelve aparte (+79, +104.88, +95.92): la misma lógica que la venta 2 de Gaby.
   - Además, el **429 real** de facturación (no sólo el disfrazado de 400) ahora se reintenta
     y hay 1 s de pausa entre lotes.
   - Las ventas que daban 0.00 eran canceladas y reembolsadas en ML: es correcto.

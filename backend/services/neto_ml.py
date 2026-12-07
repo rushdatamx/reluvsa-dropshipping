@@ -194,18 +194,24 @@ def _neto_collections(order: dict, cuenta_ml: str) -> Optional[float]:
 
 
 def traer_cupones_vendedor(order: dict, cuenta_ml: str = "principal") -> float:
-    """Cupones que ML le COBRÓ al vendedor: `coupon_fee` de /collections, sólo de
-    los pagos aprobados con `coupon_amount > 0`.
+    """Cupones que ML le COBRÓ al vendedor: Σ `coupon_fee` de /collections de los
+    pagos aprobados. Sólo se consulta si la orden trae `order_has_discount` o algún
+    pago trae `coupon_amount > 0` (los demás no tienen cupón).
 
-    🔴 NO usar /orders/{id}/discounts: lista cupones que ML no le cobra al vendedor
-    (2000019916371306: cupón de $20 en /discounts, pero coupon_amount=0 y neto =
-    total). Las ofertas de precio (type=discount) ya vienen restadas en
-    total_amount. Ver docs/total-neto-billing.md."""
+    🔴 `coupon_fee` es el único dato confiable (2026-12-07, ventas reales):
+    - /orders/{id}/discounts lista cupones que ML NO cobró (2000019916371306:
+      cupón de $20 listado, coupon_fee 0, Total = 838.47);
+    - en carritos el pago trae coupon_amount=0 aunque ML SÍ lo cobró
+      (2000019928371780: coupon_fee 20).
+    Las ofertas de precio (type=discount) ya vienen restadas en total_amount."""
+    pagos = [p for p in order.get("payments") or [] if p.get("status") == "approved" and p.get("id")]
+    anuncia = "order_has_discount" in (order.get("tags") or []) or any(
+        float(p.get("coupon_amount") or 0) > 0 for p in pagos)
+    if not anuncia:
+        return 0.0
     total = 0.0
-    for p in order.get("payments") or []:
-        if p.get("status") != "approved" or not float(p.get("coupon_amount") or 0) > 0:
-            continue
-        col = ml_client.get_opcional(f"/collections/{p['id']}", cuenta_ml=cuenta_ml) if p.get("id") else None
+    for p in pagos:
+        col = ml_client.get_opcional(f"/collections/{p['id']}", cuenta_ml=cuenta_ml)
         if col is not None and col.get("coupon_fee") is not None:
             total += float(col.get("coupon_fee") or 0)
         else:
@@ -227,8 +233,7 @@ def neto_de_orden(order: dict, billing: Optional[dict], seller_id: Optional[str]
             pagos_envio = traer_pagos_envio(ship_id, seller_id, cuenta_ml)
     cargo_pendiente = not billing and tiene_cargo_por_venta(order)
     provisional = _neto_collections(order, cuenta_ml) if cargo_pendiente else None
-    # Cupón cobrado al vendedor: sólo consulta /collections si un pago trae
-    # coupon_amount > 0 (raro), así que no agrega llamadas a la mayoría.
+    # Cupón cobrado al vendedor: sólo consulta /collections si la orden lo anuncia.
     cupones = 0.0
     if not cargo_pendiente and ingresos > 0:
         cupones = traer_cupones_vendedor(order, cuenta_ml)

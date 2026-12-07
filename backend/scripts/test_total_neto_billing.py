@@ -198,9 +198,20 @@ def main():
         {"id": "PNC", "status": "approved", "transaction_amount": 838.47,
          "transaction_amount_refunded": 0.0, "coupon_amount": 0.0}])
     o_no_cobrado["tags"] = ["order_has_discount", "paid"]
+    COLLECTIONS["PNC"] = {"coupon_fee": 0, "net_received_amount": 838.47}
     ok(neto_ml.neto_de_orden(o_no_cobrado, None, SELLER) == (838.47, "billing")
        and LLAMADAS_DISCOUNTS[0] == 0,
-       "cupón listado en /discounts pero NO cobrado (coupon_amount=0) → no se resta: 838.47")
+       "cupón listado en /discounts pero NO cobrado (coupon_fee 0) → no se resta: 838.47")
+    # Carrito: el pago trae coupon_amount=0 pero ML SÍ cobró el cupón (real, 2000019928371780).
+    o_pack = _orden("2000019928371780", 1023.02, sale_fee=160.48, pagos=[
+        {"id": "PPK", "status": "approved", "transaction_amount": 1023.02,
+         "transaction_amount_refunded": 0.0, "coupon_amount": 0.0}])
+    o_pack["tags"] = ["order_has_discount", "pack_order"]
+    COLLECTIONS["PPK"] = {"coupon_fee": 20, "net_received_amount": 684.44}
+    b_pack = {"order_id": 2000019928371780, "details": [_detalle("CXD", 65.5), _detalle("CV", 160.48)],
+              "payment_info": [{"status": "approved", "tax_details": [{"original_amount": 92.6}]}]}
+    ok(neto_ml.neto_de_orden(o_pack, b_pack, SELLER) == (684.44, "billing"),
+       "carrito con coupon_amount=0 pero coupon_fee=20 → SÍ se resta: 1023.02 − 160.48 − 65.50 − 92.60 − 20 = 684.44")
 
     # 3) Carrito de 2 órdenes con UN envío: los $79 se cuentan una sola vez.
     hermana = _orden("2000019779293837", 100.0, ship="48632462288", sale_fee=10.0)

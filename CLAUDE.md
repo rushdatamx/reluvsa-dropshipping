@@ -147,7 +147,7 @@ comprador (156.26 vs 235.26). `/collections` sólo da un valor **provisional**
 (`total_neto_fuente='provisional'`) cuando la orden tiene comisión y facturación aún no la
 publica. Columna `ventas_ml.total_neto`; convive con `total` (= `total_amount`).
 
-🔴 **Reglas fijadas en `test_total_neto_billing.py` (31/31) y `test_sync_ml_e2e.py`:**
+🔴 **Reglas fijadas en `test_total_neto_billing.py` (32/32) y `test_sync_ml_e2e.py`:**
 1. `total` se CONSERVA intacto (decisión de Mario: referencia).
 2. El upsert usa `COALESCE(?, total_neto)`: un fallo de facturación no borra un neto bueno.
 3. Sin dato confiable → **NULL, nunca 0.0** ni el total bruto.
@@ -157,8 +157,8 @@ publica. Columna `ventas_ml.total_neto`; convive con `total` (= `total_amount`).
    `ml_client.MLLimiteInterno`, que se reintenta con espera. No refresca el token.
 6. **El neto va en su PROPIO `try/except`**: un fallo suyo no cuesta la venta ni el envío.
 7. 🔴 **Retenciones sólo de pagos NO rechazados** (cada intento rechazado las repite en
-   facturación) y **el cupón se resta sólo si ML lo COBRÓ** (`coupon_amount > 0` en el pago →
-   `coupon_fee` de su collection). 🔴 NO usar `/orders/{id}/discounts`: lista cupones no
+   facturación) y **el cupón se resta sólo si ML lo COBRÓ**: `coupon_fee` de la collection
+   (se consulta si la orden trae `order_has_discount`; en carritos `coupon_amount` miente). 🔴 NO usar `/orders/{id}/discounts`: lista cupones no
    cobrados (−20 falsos). La oferta de precio ya viene en `total_amount`.
 8. El CXD se publica horas DESPUÉS de la venta → `sync_ml._revisar_netos_recientes`
    re-consulta 1 vez/día los últimos 10 días (con heartbeat por lote).
