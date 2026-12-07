@@ -472,10 +472,13 @@ ventas_ml         (num_venta PK, sku, deposito, fecha_venta, estado, titulo, tot
                    total_neto,
                    -- total = total_amount de ML ("ingresos por productos": el precio).
                    -- total_neto = el "Total (MXN)" que Gaby ve en ML: lo que RELUVSA
-                   --   RECIBE, ya restados cargos, envíos e impuestos. Es
-                   --   net_received_amount de /collections/{payment_id} — NO se calcula
-                   --   aquí (los impuestos no vienen en la Orders API). Conviven las 2.
-                   --   NULL en las ventas previas al 2026-08-10 (no hubo backfill).
+                   --   RECIBE, ya restados cargos, envíos e impuestos. Desde 2026-12-07
+                   --   se CALCULA con la API de facturación (services/neto_ml.py; ver §3
+                   --   y docs/total-neto-billing.md). Conviven las 2.
+                   --   total_neto_fuente = 'billing' | 'provisional';
+                   --   total_neto_revisado_en = última re-consulta.
+                   --   Recalculado desde 2026-12-01; antes conserva el valor viejo
+                   --   (net_received_amount) y NULL antes del 2026-08-10.
                    comprador, comprador_estado, forma_entrega,
                    factura_adjunta_ml, devolucion_unidades, reclamos)
 envios_colecta    (num_envio PK, num_venta, num_venta_ml, match_cruce_confianza,

@@ -110,3 +110,8 @@ railway ssh --service reluvsa-dropshipping \
 
 El script pide `/orders/{id}` por venta (para reembolsos y comisión) y facturación en lotes
 de 50. Al final imprime las dos ventas de Gaby con ✅/❌.
+
+**✅ Aplicado el 2026-12-07 en ambas cuentas** (`--cuenta todas --aplicar`, sync automática
+apagada durante la corrida y encendida al terminar): principal 1,279 revisadas / 67
+corregidas, secundaria 244 / 1, cero errores. Las dos ventas de Gaby (25 y 30 de noviembre)
+quedan fuera del rango y conservan 326.05 y 156.26.
