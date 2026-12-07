@@ -328,7 +328,8 @@ export default function Publicaciones() {
           )}
           {analisis.formato === 'master_vazlo' && (
             <div className="mb-3 p-3 bg-notion-bg rounded-lg text-xs text-notion-text-secondary">
-              VAZLO procesa sólo la primera pestaña del master. Precio (K) y Existencias (L) son
+              VAZLO procesa sólo la primera pestaña del master y genera una publicación por rango de
+              años (sin desglose por año). Precio (K) y Existencias (L) son
               opcionales: si vienen vacías, Precio y Cantidad quedan vacíos para captura manual.
               Las fotos se capturan a mano.
             </div>

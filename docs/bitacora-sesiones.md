@@ -3373,3 +3373,19 @@ ventas siguen en "Pagado" en el portal aunque ML registró `cancel_sale`.
 244 revisadas, 1 corregida (la sync ya había corregido el resto con la fórmula nueva), 0 errores.
 Diciembre queda con `total_neto_fuente='billing'` en 1,278 + 243 ventas (1 sin dato por cuenta).
 Las 2 ventas de Gaby (noviembre) quedan fuera por decisión de Mario.
+
+## 2026-12-07 — VAZLO: sólo el rango de años (sin bloques)
+
+**Pedido de Mario:** que VAZLO no desglose por año; sólo la publicación del rango.
+
+- Antes cada compatibilidad generaba el rango `1998/2002` más bloques balanceados
+  (`1998 1999 2000`, `2001 2002`, subdivididos hasta año suelto), heredado de KG vía
+  `_variantes_master(..., titular=_titulo_vazlo)`.
+- Ahora `generador_plantilla._variantes_vazlo` produce **una** publicación por compatibilidad.
+  Un solo año → `1997`. Si el título del rango excede 60 → "Títulos por corregir" completo,
+  **sin partirlo** (decisión de Mario). Sólo VAZLO; KG y los demás sin cambio.
+- Master real: 128,433 → **30,815** publicaciones; por corregir 8,281 → **4,665**; generar el
+  xlsx completo ~6 s / ~340 MB pico / 4 MB (antes ~25 s / ~1.05 GB / 15 MB). 0 títulos con
+  bloque de años (los 127 que tienen dos números de 4 dígitos son modelos tipo `C2500 1988/2000`).
+- Tests: `test_publicaciones_vazlo.py` 53/53 (2 checks nuevos: sin bloques, rango que no cabe →
+  una sola exclusión); las demás suites de publicaciones sin cambios.

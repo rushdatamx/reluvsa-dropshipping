@@ -5,6 +5,7 @@ pestaña; SKU = PRODUCTO tal cual; títulos LINEA + POSICIÓN + vehículo con el
 reparto de años de KG; Precio (K) y Existencias (L) opcionales.
 """
 import os
+import re
 import sys
 import tempfile
 
@@ -108,8 +109,11 @@ check("título completo con posición y marca",
       acura[0].titulo == "BASE DE AMORTIGUADOR DEL. DER. para ACURA CL L4 2.2L 1997")
 hon = [f for f in filas if f.sku == "7708H-MX"]
 titulos = [f.titulo for f in hon]
-check("rango -> rango inicio/fin + bloques", titulos[0].endswith("1998/2002") and len(hon) == 4
-      and titulos[1].endswith("1998 1999 2000") and titulos[2].endswith("2001 2002"))
+# Decisión de Mario 2026-12-07: VAZLO publica SÓLO el rango, sin bloques de años.
+check("rango -> una sola publicación inicio/fin (sin bloques)",
+      len(hon) == 2 and titulos[0].endswith("1998/2002") and titulos[1].endswith("2006"))
+check("ningún título VAZLO trae años sueltos en bloque",
+      not any(re.search(r"(?:19|20)\d{2}( (?:19|20)\d{2})+$", f.titulo) for f in filas))
 check("todos los títulos <= 60", all(len(f.titulo) <= 60 for f in filas))
 desc = hon[0].descripcion
 check("descripción: líneas, número de parte, especificaciones, compatibilidad con H y base",
@@ -138,6 +142,8 @@ f_largo, rep_largo = generar_filas_con_reporte(largo.piezas, config)
 pendientes = [e for e in rep_largo["exclusiones"] if e["motivo"] == "Título excede 60 caracteres"]
 check("título imposible va a 'Títulos por corregir'", pendientes and not f_largo
       and all(e["fila_publicacion"] for e in pendientes))
+check("rango que no cabe -> UNA exclusión con el rango, sin partirlo en bloques",
+      len(pendientes) == 1 and pendientes[0]["titulo_candidato"].endswith("2007/2009"))
 check("modelo y años nunca se recortan en el candidato",
       all("CLASE ML320 CDI 4MATIC BLUETEC EDITION" in e["titulo_candidato"] for e in pendientes))
 

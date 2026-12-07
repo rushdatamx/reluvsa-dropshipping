@@ -280,6 +280,16 @@ def _titulo_vazlo(producto, compat, anios, permitir_exceso=False) -> Optional[st
     return ultimo if permitir_exceso else None
 
 
+def _variantes_vazlo(producto, compat):
+    """VAZLO: UNA publicación por compatibilidad con el rango completo (decisión de
+    Mario 2026-12-07). Sin bloques ni años sueltos; si el título no cabe en 60,
+    va a "Títulos por corregir" (no se parte el rango)."""
+    inicio, fin = compat["inicio"], compat["fin"]
+    anios = str(inicio) if inicio == fin else f"{inicio}/{fin}"
+    titulo = _titulo_vazlo(producto, compat, anios)
+    return ([titulo], []) if titulo else ([], [(anios, "Título excede 60 caracteres")])
+
+
 def _variantes_master(producto, compat, titular=None):
     """Rango completo inicio/fin + 2 bloques balanceados (subdivididos si no caben).
 
@@ -777,7 +787,7 @@ def generar_filas_con_reporte(piezas, config):
             for compat in pieza.get("compatibilidades", []):
                 producto = compat.get("producto", "")
                 precio = calcular_precio(pieza.get("costo"), producto, config.params_precio)
-                titulos, fuera = _variantes_master(producto, compat, titular=_titulo_vazlo)
+                titulos, fuera = _variantes_vazlo(producto, compat)
                 for anios, motivo in fuera:
                     candidato = _titulo_vazlo(producto, compat, anios, permitir_exceso=True)
                     exclusion = {**_exclusion_titulo("VAZLO", pieza.get("clave"), compat.get("fila"),

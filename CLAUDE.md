@@ -578,7 +578,7 @@ Convenciones:
 |---|---|---|
 | Media | **Módulo 2: costo de envío por línea** | Hoy el precio sale SIN envío (con aviso en la UI). Gaby debe dar peso/línea (~30 valores). Ver §9. |
 | Media | **Módulo 2: avisarle a Gaby lo del 13%** | ML lo cobra sobre el precio final; hoy ella publica con un método que le deja ~$15 corta por pieza. Ver §9. |
-| Media | **Módulo 2: VAZLO — validar con Gaby** | Desplegado 2026-12-03 (`master_vazlo`, commits `6b17b8f`/`1448314`). Falta: primera corrida real de Gaby (generar por línea), validar los alias de línea, decidir dónde van las fotos y vigilar la memoria (~1 GB al generar las 128k filas). Ver `docs/master-vazlo-publicaciones-masivas.md`. |
+| Media | **Módulo 2: VAZLO — validar con Gaby** | Desplegado 2026-12-03 (`master_vazlo`, commits `6b17b8f`/`1448314`). Falta: primera corrida real de Gaby (generar por línea), validar los alias de línea, decidir dónde van las fotos y vigilar la memoria (~340 MB al generar las 30.8k filas; sólo rangos desde 2026-12-07). Ver `docs/master-vazlo-publicaciones-masivas.md`. |
 | Baja | Rotar la password del admin `gaby@reluvsa.com` | Higiene, pendiente desde junio. |
 | Baja | Avisar por escrito al cliente | La app de ML debe quedarse en "Sin acceso" en *Publicación y sincronización* del DevCenter. |
 | Baja | UI `/mercadolibre`: columna "Procesada" | Muestra ✅ para notificaciones **descartadas** — se lee al revés. Cambiar por la etiqueta "descartada". |
@@ -778,13 +778,14 @@ motivo original. VAZLO y DIFIRSA también la llevan. Contrato en `docs/modulo2-p
 **VAZLO:** formato `master_vazlo`, código y marca `VAZLO`. Lee **sólo la primera pestaña**
 de `MASTER VAZLO.xlsx` y ubica las columnas por encabezado. SKU = PRODUCTO (G) tal cual,
 sin prefijo y sin `.0`. Título = LINEA + POSICIÓN + `para` + MARCA MODELO CILINDRAJE años, con
-cascada sin marca y luego `ALIAS_PRODUCTO_VAZLO`, y el reparto de años de KG
-(`_variantes_master(..., titular=_titulo_vazlo)`). Descripción: líneas, número de parte,
+cascada sin marca y luego `ALIAS_PRODUCTO_VAZLO`. 🔴 **Sólo el rango de años** (`1998/2002`,
+`_variantes_vazlo`, decisión 2026-12-07): sin bloques ni años sueltos; si no cabe va a
+"Títulos por corregir", no se parte. Descripción: líneas, número de parte,
 I como especificaciones y cada compatibilidad con su H, con tope de 32,000 caracteres
 (se recorta por compatibilidades completas con "…y N más"). K = costo sin IVA MXN y L = stock son
 **opcionales**: si vienen vacías en todo el archivo, Precio, Cantidad y bodega VAZLO quedan
 vacíos. Si traen datos, el stock se valida igual que KG. Fotos pendientes: J se ignora.
-Línea base: 37,131 filas, 5,089 SKU, 128,433 publicaciones, 8,281 por corregir. Contrato en
+Línea base: 37,131 filas, 5,089 SKU, 30,815 publicaciones, 4,665 por corregir. Contrato en
 `docs/master-vazlo-publicaciones-masivas.md`; regresión `test_publicaciones_vazlo.py`.
 
 ### Regla operativa nueva — GONHER

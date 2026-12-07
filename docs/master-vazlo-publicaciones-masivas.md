@@ -19,7 +19,7 @@
 |---|---|
 | 1 | Se lee **sólo la primera pestaña**. Gaby consolida ahí todos los productos. Las demás se ignoran. |
 | 2 | SKU = **columna G tal cual** (`5050`, `30-578`, `7708H-MX`). Sin prefijo `VAZLO-`. |
-| 3 | Años **como KG**: rango `inicio/fin` + 2 bloques balanceados, subdivididos si no caben. |
+| 3 | ~~Años como KG (rango + bloques)~~ → **sólo el rango `inicio/fin`** (cambio 2026-12-07): una publicación por compatibilidad, sin bloques ni años sueltos. Un solo año → `1997`. |
 | 4 | Stock **opcional**: si la columna está vacía en todo el archivo, `Cantidad` y la bodega VAZLO quedan vacías. Si trae algún dato, se valida igual que KG. |
 | 5 | Marca = `VAZLO` por default (editable en la UI). |
 | 6 | Columna K = **costo sin IVA en MXN** → `calcular_precio`. Vacía → Precio y Envío Gratis vacíos. |
@@ -64,8 +64,9 @@ Cascada de `_titulo_vazlo`:
 3. con `ALIAS_PRODUCTO_VAZLO` (p. ej. `SOPORTE DE FLECHA CARDAN` → `Soporte Cardan`)
 
 Nunca se cortan posición, modelo, motor ni años. Lo que no cabe va a la hoja
-**Títulos por corregir** con la fila completa. Años: `_variantes_master(..., titular=_titulo_vazlo)`,
-el mismo reparto que KG (`1998/2002`, `1998 1999 2000`, `2001 2002`).
+**Títulos por corregir** con la fila completa. Años: `_variantes_vazlo` — **sólo el rango**
+(`1998/2002`), sin bloques. 🔴 Si el rango no cabe, **no se parte en bloques**: va completo a
+"Títulos por corregir" (decisión de Mario 2026-12-07). KG sigue con `_variantes_master` (bloques).
 
 ⬜ Los alias son una propuesta técnica: **falta que Gaby los valide**.
 
@@ -96,22 +97,22 @@ Exacto `SKU + título normalizado`, como KG (sin metadato de compatibilidad → 
 Las publicaciones vivas de VAZLO usan `VAZLO-30-578&30-578`; al partir por `&` la parte
 `30-578` coincide con la columna G.
 
-## Línea base (archivo real `MASTER VAZLO.xlsx`, pestaña SOPORTE, 2026-12-03)
+## Línea base (archivo real `MASTER VAZLO.xlsx`, pestaña SOPORTE; sólo rangos desde 2026-12-07)
 
 | | |
 |---|---|
 | Filas | 37,131 |
 | SKU | 5,089 |
 | Compatibilidades válidas | 35,636 (1,495 duplicadas que sólo cambian H) |
-| Publicaciones | **128,433** |
-| Títulos por corregir | 8,281 |
+| Publicaciones | **30,815** (antes 128,433 con bloques de años) |
+| Títulos por corregir | 4,665 (antes 8,281) |
 | Descripción más larga | 21,196 caracteres |
-| Generar el xlsx completo | ~25 s, **~1.05 GB de memoria pico**, 15 MB |
+| Generar el xlsx completo | ~6 s, **~340 MB de memoria pico**, 4 MB (antes ~25 s, ~1.05 GB, 15 MB) |
 
 ## ⚠️ Riesgos conocidos
 
-- **Volumen/memoria:** el libro completo pide ~1 GB porque `escribir_xlsx` usa openpyxl en modo
-  normal. Se recomienda generar **por línea** (el filtro de Producto ya existe). Si Railway
+- **Volumen/memoria:** con sólo rangos el libro completo pide ~340 MB (antes ~1 GB). Generar
+  **por línea** sigue siendo la opción más ligera (el filtro de Producto ya existe). Si Railway
   se queda corto, el paso siguiente es pasar `escribir_xlsx` a `write_only` (afecta a todos los
   proveedores, va en un cambio aparte).
 - **SKU sin prefijo:** en el Módulo 1, el paso 1 del matcher acepta coincidencias parciales del
