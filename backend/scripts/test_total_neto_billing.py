@@ -77,14 +77,9 @@ SHIP_PAYMENTS = {
 }
 COLLECTIONS = {}
 BILLING = {}
-# /orders/{id}/discounts reales (2026-12-07). Sin fixture → 404 → sin cupones.
-DISCOUNTS = {
-    # Venta 1 de Gaby: oferta de precio (type=discount) YA restada en total_amount.
-    "2000019908161916": {"details": [{"type": "discount", "items": [{"amounts": {"total": 26.7, "seller": 26.7}}],
-                                      "supplier": {"funding_mode": "seller"}}]},
-    # Secundaria: cupón pagado por el vendedor → ML lo descuenta del pago.
-    "2000019924594504": {"details": [{"type": "coupon", "items": [{"amounts": {"total": 20.0, "seller": 20.0}}]}]},
-}
+# /discounts NO se consulta: lista cupones que ML no cobra al vendedor. Si el
+# código vuelve a pedirlo, este contador lo delata.
+LLAMADAS_DISCOUNTS = [0]
 LIMITE_429 = [0]
 LLAMADAS = {"billing": 0, "limite": 0, "ship_payments": 0, "oauth": 0}
 LIMITE_PENDIENTE = [0]
@@ -112,8 +107,9 @@ def _handler(request: httpx.Request) -> httpx.Response:
         res = [BILLING[i] for i in ids if i in BILLING]
         return httpx.Response(200, json={"offset": 0, "limit": 250, "total": len(res), "results": res})
     if path.startswith("/orders/") and path.endswith("/discounts"):
-        d = DISCOUNTS.get(path.split("/")[2])
-        return httpx.Response(200, json=d) if d else httpx.Response(404, json={})
+        LLAMADAS_DISCOUNTS[0] += 1
+        return httpx.Response(200, json={"details": [{"type": "coupon",
+                                                      "items": [{"amounts": {"seller": 20.0}}]}]})
     if path.startswith("/shipments/") and path.endswith("/payments"):
         LLAMADAS["ship_payments"] += 1
         return httpx.Response(200, json=SHIP_PAYMENTS.get(path.split("/")[2], []))
@@ -177,8 +173,8 @@ def main():
     ok(LLAMADAS["ship_payments"] == antes,
        "sin envío pagado por el comprador NO se consulta /shipments/{id}/payments (ahorra llamadas)")
 
-    ok(neto_ml.traer_cupones_vendedor(O1["id"]) == 0.0,
-       "oferta de precio (type=discount) NO se resta: ya viene en total_amount (venta 1 sigue en 270.05)")
+    ok(neto_ml.traer_cupones_vendedor(O1) == 0.0 and LLAMADAS_DISCOUNTS[0] == 0,
+       "sin coupon_amount en el pago no se resta nada ni se consulta /discounts (venta 1 sigue en 270.05)")
 
     # 2b) Intentos de pago rechazados repiten las retenciones en facturación (real).
     b_rech = {"order_id": 2000019919486214, "details": [_detalle("CV", 65.64), _detalle("CXD", 65.5)],
@@ -187,16 +183,24 @@ def main():
     ok(neto_ml.calcular_neto(504.92, b_rech, 0.0, False, None) == (328.08, "billing"),
        "2 intentos de pago (1 rechazado): retenciones sólo del aprobado → 328.08 (no 282.38)")
 
-    # 2c) Cupón del vendedor (real, cuenta secundaria): ML lo descuenta del pago.
-    o_cup = _orden("2000019924594504", 1013.9, ship="SHIP-C", sale_fee=159.02)
-    o_cup["tags"] = ["order_has_discount", "paid"]
+    # 2c) Cupón COBRADO al vendedor (real, secundaria): pago con coupon_amount=20 y
+    #     collection con coupon_fee=20 → ML lo descuenta del pago.
+    o_cup = _orden("2000019924594504", 1013.9, ship="SHIP-C", sale_fee=159.02, pagos=[
+        {"id": "PCUP", "status": "approved", "transaction_amount": 1013.9,
+         "transaction_amount_refunded": 0.0, "coupon_amount": 20.0}])
+    COLLECTIONS["PCUP"] = {"coupon_fee": 20, "coupon_amount": 20, "net_received_amount": 668.61}
     b_cup = {"order_id": 2000019924594504, "payment_info": _impuestos(21.85, 69.92),
              "details": [_detalle("CXD", 74.5), _detalle("CV", 159.02)]}
     ok(neto_ml.neto_de_orden(o_cup, b_cup, SELLER) == (668.61, "billing"),
-       "cupón del vendedor de $20 se resta: 1013.90 − 159.02 − 74.50 − 91.77 − 20 = 668.61")
-    o_sin_tag = dict(o_cup, tags=["paid"])
-    ok(neto_ml.neto_de_orden(o_sin_tag, b_cup, SELLER) == (688.61, "billing"),
-       "sin la etiqueta order_has_discount NO se consulta /discounts (ahorra llamadas)")
+       "cupón cobrado al vendedor ($20) se resta: 1013.90 − 159.02 − 74.50 − 91.77 − 20 = 668.61")
+    # Cupón que /discounts lista pero ML NO cobró (real, 2000019916371306): coupon_amount=0.
+    o_no_cobrado = _orden("2000019916371306", 838.47, sale_fee=None, pagos=[
+        {"id": "PNC", "status": "approved", "transaction_amount": 838.47,
+         "transaction_amount_refunded": 0.0, "coupon_amount": 0.0}])
+    o_no_cobrado["tags"] = ["order_has_discount", "paid"]
+    ok(neto_ml.neto_de_orden(o_no_cobrado, None, SELLER) == (838.47, "billing")
+       and LLAMADAS_DISCOUNTS[0] == 0,
+       "cupón listado en /discounts pero NO cobrado (coupon_amount=0) → no se resta: 838.47")
 
     # 3) Carrito de 2 órdenes con UN envío: los $79 se cuentan una sola vez.
     hermana = _orden("2000019779293837", 100.0, ship="48632462288", sale_fee=10.0)

@@ -33,7 +33,7 @@ total_neto = total_amount − reembolsos                              (ingresos 
            + Σ BONUS    de facturación (BV, BXD = anulación de cargos)
            − Σ retenciones ISR/IVA   (payment_info[].tax_details: original − refunded,
                                       SÓLO de pagos no rechazados)
-           − Σ cupones del vendedor  (/orders/{id}/discounts, type='coupon', amounts.seller)
+           − Σ cupones COBRADOS al vendedor (coupon_fee de /collections, sólo pagos con coupon_amount > 0)
            + Σ pagos de envío del comprador (/shipments/{id}/payments, aprobados, del seller)
 ```
 
@@ -41,10 +41,15 @@ Dos ajustes salieron de la simulación de diciembre en producción:
 - **Intentos de pago rechazados:** facturación repite las retenciones por cada intento.
   Se cuentan sólo las del pago que entró. Ej. 2000019919486214: 328.08, no 282.38.
 - **Cupones del vendedor:** no vienen restados en `total_amount` ni en facturación, pero ML
-  los descuenta del pago. Ej. 2000019924594504: 688.61 − 20 = 668.61. Las **ofertas de
-  precio** (`type='discount'`) **no** se restan, porque ya están en `total_amount` (venta 1
-  de Gaby: 26.70). `/discounts` sólo se consulta si la orden trae la etiqueta
-  `order_has_discount`.
+  los descuenta del pago **cuando se los cobra**. Ej. 2000019924594504: el pago trae
+  `coupon_amount=20` y la collection `coupon_fee=20`, así que 688.61 − 20 = 668.61.
+  🔴 **No usar `/orders/{id}/discounts`:** lista cupones que ML no le cobró al vendedor.
+  Ej. 2000019916371306: cupón de $20 listado, pero `coupon_amount=0` y Total = 838.47; con
+  `/discounts` la simulación restaba −20 de más en decenas de ventas. Las ofertas de precio
+  (`type='discount'`) tampoco se restan, porque ya están en `total_amount` (venta 1 de Gaby:
+  26.70).
+- La re-consulta diaria pide la orden completa (sólo de las ventas con movimientos de
+  facturación), para no perder reembolsos ni cupones.
 - Las ventas canceladas y reembolsadas dan **0.00**: ML devolvió el dinero.
 
 | Concepto | Venta 1 | Venta 2 |

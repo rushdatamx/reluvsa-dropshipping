@@ -139,7 +139,7 @@ ningún campo** (verificado contra 10 endpoints con las ventas de Gaby: 270.05 y
 calcula en `services/neto_ml.py` con los **movimientos de la API de facturación**
 (`GET /billing/integration/group/ML/order/details?order_ids=…`, lotes de 50):
 
-`total_amount − reembolsos − Σ CHARGE (CV, CXD) + Σ BONUS − retenciones ISR/IVA (sólo pagos no rechazados) − cupones del vendedor + envío pagado por el comprador`
+`total_amount − reembolsos − Σ CHARGE (CV, CXD) + Σ BONUS − retenciones ISR/IVA (sólo pagos no rechazados) − cupones cobrados al vendedor + envío pagado por el comprador`
 
 🔴 **Ya NO es `net_received_amount` de `/collections`** (la fuente del 2026-08-10): a veces
 no resta el cargo de envío (326.05 vs 270.05) y nunca suma el pago aparte del envío del
@@ -157,8 +157,9 @@ publica. Columna `ventas_ml.total_neto`; convive con `total` (= `total_amount`).
    `ml_client.MLLimiteInterno`, que se reintenta con espera. No refresca el token.
 6. **El neto va en su PROPIO `try/except`**: un fallo suyo no cuesta la venta ni el envío.
 7. 🔴 **Retenciones sólo de pagos NO rechazados** (cada intento rechazado las repite en
-   facturación) y **cupón del vendedor (`/discounts` type=coupon) SÍ se resta**; la oferta de
-   precio (type=discount) NO, ya viene en `total_amount`.
+   facturación) y **el cupón se resta sólo si ML lo COBRÓ** (`coupon_amount > 0` en el pago →
+   `coupon_fee` de su collection). 🔴 NO usar `/orders/{id}/discounts`: lista cupones no
+   cobrados (−20 falsos). La oferta de precio ya viene en `total_amount`.
 8. El CXD se publica horas DESPUÉS de la venta → `sync_ml._revisar_netos_recientes`
    re-consulta 1 vez/día los últimos 10 días (con heartbeat por lote).
 

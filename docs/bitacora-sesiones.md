@@ -3356,7 +3356,10 @@ ventas siguen en "Pagado" en el portal aunque ML registró `cancel_sale`.
 - **Simulación de diciembre en producción (no escribió nada):** sirvió para encontrar dos
   huecos de la fórmula, ya corregidos con regresión (31/31):
   - intentos de pago **rechazados** repetían las retenciones en facturación;
-  - los **cupones del vendedor** (`/orders/{id}/discounts`, type=coupon) no se restaban.
+  - los **cupones cobrados al vendedor** no se restaban. La primera versión los tomó de
+    `/orders/{id}/discounts`, y una 2ª simulación mostró decenas de −20 falsos: ese endpoint
+    lista cupones que ML no cobró. La regla buena es `coupon_amount > 0` en el pago →
+    `coupon_fee` de la collection.
   - Además, el **429 real** de facturación (no sólo el disfrazado de 400) ahora se reintenta
     y hay 1 s de pausa entre lotes.
   - Las ventas que daban 0.00 eran canceladas y reembolsadas en ML: es correcto.

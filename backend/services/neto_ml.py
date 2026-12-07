@@ -193,17 +193,23 @@ def _neto_collections(order: dict, cuenta_ml: str) -> Optional[float]:
     return round(sum(nets), 2) if nets else None
 
 
-def traer_cupones_vendedor(oid, cuenta_ml: str = "principal") -> float:
-    """Σ de cupones (type='coupon') que financia el vendedor, de
-    /orders/{id}/discounts. Los descuentos type='discount' (oferta de precio) NO
-    cuentan: ya vienen restados en total_amount (venta 1 de Gaby: 26.70)."""
-    data = ml_client.get_opcional(f"/orders/{oid}/discounts", cuenta_ml=cuenta_ml) or {}
+def traer_cupones_vendedor(order: dict, cuenta_ml: str = "principal") -> float:
+    """Cupones que ML le COBRÓ al vendedor: `coupon_fee` de /collections, sólo de
+    los pagos aprobados con `coupon_amount > 0`.
+
+    🔴 NO usar /orders/{id}/discounts: lista cupones que ML no le cobra al vendedor
+    (2000019916371306: cupón de $20 en /discounts, pero coupon_amount=0 y neto =
+    total). Las ofertas de precio (type=discount) ya vienen restadas en
+    total_amount. Ver docs/total-neto-billing.md."""
     total = 0.0
-    for d in data.get("details") or []:
-        if d.get("type") != "coupon":
+    for p in order.get("payments") or []:
+        if p.get("status") != "approved" or not float(p.get("coupon_amount") or 0) > 0:
             continue
-        for it in d.get("items") or []:
-            total += float((it.get("amounts") or {}).get("seller") or 0)
+        col = ml_client.get_opcional(f"/collections/{p['id']}", cuenta_ml=cuenta_ml) if p.get("id") else None
+        if col is not None and col.get("coupon_fee") is not None:
+            total += float(col.get("coupon_fee") or 0)
+        else:
+            total += float(p.get("coupon_amount") or 0)   # sin collection: lo que dice el pago
     return round(total, 2)
 
 
@@ -221,12 +227,11 @@ def neto_de_orden(order: dict, billing: Optional[dict], seller_id: Optional[str]
             pagos_envio = traer_pagos_envio(ship_id, seller_id, cuenta_ml)
     cargo_pendiente = not billing and tiene_cargo_por_venta(order)
     provisional = _neto_collections(order, cuenta_ml) if cargo_pendiente else None
-    # Cupón del vendedor: sólo se consulta si la orden lo anuncia (o si no se
-    # conocen sus tags, como en la re-consulta diaria armada desde la BD).
-    tags = order.get("tags")
+    # Cupón cobrado al vendedor: sólo consulta /collections si un pago trae
+    # coupon_amount > 0 (raro), así que no agrega llamadas a la mayoría.
     cupones = 0.0
-    if not cargo_pendiente and ingresos > 0 and (tags is None or "order_has_discount" in tags):
-        cupones = traer_cupones_vendedor(order.get("id"), cuenta_ml)
+    if not cargo_pendiente and ingresos > 0:
+        cupones = traer_cupones_vendedor(order, cuenta_ml)
     return calcular_neto(ingresos, billing, pagos_envio, cargo_pendiente, provisional, cupones)
 
 
@@ -265,10 +270,10 @@ def recalcular_netos(filas: list, cuenta_ml: str, seller_id: Optional[str], trae
 
     - traer_orden=True (script del histórico): pide /orders/{id} para conocer
       reembolsos y comisión. Es la vía exacta.
-    - traer_orden=False (re-consulta diaria): usa `total` de la BD y sólo ACTUALIZA
-      las ventas a las que facturación ya les publicó movimientos. Sirve para el
-      cargo de envío (CXD), que ML publica horas después de la venta. Las
-      canceladas no van por aquí: el incremental las re-trae al cambiar la orden.
+    - traer_orden=False (re-consulta diaria): sólo revisa (y pide la orden de) las
+      ventas a las que facturación ya les publicó movimientos. Sirve para el cargo
+      de envío (CXD), que ML publica horas después de la venta. Las canceladas no
+      van por aquí: el incremental las re-trae al cambiar la orden.
 
     Nunca degrada: (None, None) no escribe. Devuelve estadísticas y los cambios.
     """
@@ -304,14 +309,13 @@ def recalcular_netos(filas: list, cuenta_ml: str, seller_id: Optional[str], trae
             stats["revisadas"] += 1
             b = billing.get(oid)
             try:
-                if traer_orden:
-                    order = ml_client.get(f"/orders/{oid}", cuenta_ml=cuenta_ml)
-                else:
-                    if not b:
-                        stats["sin_dato"] += 1
-                        continue
-                    order = {"id": oid, "total_amount": f["total"], "payments": [], "order_items": [],
-                             "shipping": {"id": f["ship_id"]} if f.get("ship_id") else {}}
+                if not traer_orden and not b:
+                    # Re-consulta diaria: sin movimientos en facturación no hay
+                    # nada nuevo que aprender de esta venta.
+                    stats["sin_dato"] += 1
+                    continue
+                # La orden completa: reembolsos, comisión y cupones viven ahí.
+                order = ml_client.get(f"/orders/{oid}", cuenta_ml=cuenta_ml)
                 monto, fuente = neto_de_orden(order, b, seller_id, cuenta_ml)
             except Exception as e:
                 stats["errores"] += 1
