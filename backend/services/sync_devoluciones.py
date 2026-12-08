@@ -6,7 +6,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from database import get_db
-from services import ml_client
+from services import envios_no_entregados, ml_client
 from services.logistica_devoluciones import normalizar_devolucion
 from services.sync_ml import get_config, set_config
 
@@ -186,10 +186,11 @@ def procesar_reclamo(cuenta, claim_id):
 def reprocesar_existentes(cuenta=None):
     """Refresca claims ya guardados y vuelve a traer sus órdenes (sólo GET)."""
     with get_db() as conn:
-        sql = "SELECT cuenta_ml, claim_id FROM ml_devoluciones"
+        # Sólo reclamos: los casos origen='envio' no tienen claim que consultar.
+        sql = "SELECT cuenta_ml, claim_id FROM ml_devoluciones WHERE origen='reclamo'"
         params = ()
         if cuenta:
-            sql += " WHERE cuenta_ml=?"
+            sql += " AND cuenta_ml=?"
             params = (cuenta,)
         casos = conn.execute(sql + " ORDER BY cuenta_ml, claim_id", params).fetchall()
     resultado = {"procesados": 0, "errores": 0}
@@ -299,8 +300,11 @@ def encolar_refresco_logistico(cuenta):
         seller = get_config(conn, "seller_id", cuenta)
         if not seller:
             return 0
+        # 🔴 Sólo reclamos: un caso origen='envio' encolaría /claims/envio-…, que
+        # CLAIM_RE nunca procesa, y el aviso quedaría atorado para siempre. Esos casos
+        # se refrescan en services/envios_no_entregados.py.
         rows = conn.execute("""SELECT claim_id, raw_return, logistica_consultada_en
-            FROM ml_devoluciones WHERE cuenta_ml=?""", (cuenta,)).fetchall()
+            FROM ml_devoluciones WHERE cuenta_ml=? AND origen='reclamo'""", (cuenta,)).fetchall()
         for row in rows:
             last = _fecha_utc(row["logistica_consultada_en"])
             estado = normalizar_devolucion(row["raw_return"])["estado_logistico"]
@@ -318,6 +322,27 @@ def encolar_refresco_logistico(cuenta):
                     (resource, seller, datetime.now().isoformat(timespec="seconds"), cuenta))
                 total += 1
     return total
+
+
+def revisar_envios_no_entregados(cuenta):
+    """Ventas canceladas cuyo paquete no se entregó y regresa (sin reclamo).
+    Cada envío se consulta a lo más cada 6 h (lo decide candidatos())."""
+    with get_db() as conn:
+        last = get_config(conn, "devoluciones_envios_ultima_revision", cuenta)
+    if last and datetime.now(timezone.utc) - datetime.fromisoformat(last) < timedelta(minutes=30):
+        return None
+    # El reloj avanza ANTES de escanear: una excepción inesperada (BD bloqueada, dato
+    # raro) no puede convertir el ciclo de 30 min en uno de 60 s.
+    with get_db() as conn:
+        set_config(conn, "devoluciones_envios_ultima_revision", datetime.now(timezone.utc).isoformat(), cuenta)
+    resultado = envios_no_entregados.escanear(cuenta)
+    if resultado.get("cortado"):
+        # Lote cortado por errores (token, 401 persistente…): se pausa la cuenta ~6 h
+        # en vez de 30 min, para no gastar refrescos de token ciclo tras ciclo.
+        with get_db() as conn:
+            set_config(conn, "devoluciones_envios_ultima_revision",
+                       (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).isoformat(), cuenta)
+    return resultado
 
 
 def _loop():
@@ -341,6 +366,11 @@ def _loop():
                 except ml_client.MLError:
                     # Fallar la búsqueda no impide consumir los avisos ya recibidos.
                     _reconcile_retry_at[cuenta] = time.monotonic() + 900
+                try:
+                    revisar_envios_no_entregados(cuenta)
+                except Exception:
+                    # Devoluciones sin reclamo: su fallo no frena la cola de reclamos.
+                    pass
         except Exception:
             # Un error de configuración no mata el hilo.
             pass

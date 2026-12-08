@@ -7,13 +7,16 @@
 >   de producción y hallazgos H1–H6.
 > - `docs/albaranes-logistica-devoluciones.md`: contrato de estados logísticos y filtros.
 >
-> Última revisión: 2026-12-04.
+> Última revisión: 2026-12-08 (casos "No entregado" sin reclamo, H7).
 
 ## 1. Qué es
 
 - Es una sección **sólo admin** (`/devoluciones`); Gaby y Michelle tienen el mismo acceso.
-- Sirve para dar seguimiento a los **reclamos de ML que traen devolución**, en las dos
-  cuentas (principal y secundaria).
+- Sirve para dar seguimiento a los paquetes que regresan, en las dos cuentas (principal y
+  secundaria). Hay **dos tipos de caso** (columna y filtro **Tipo**):
+  - **Reclamo** (`origen='reclamo'`): reclamos de ML que traen devolución.
+  - **No entregado** (`origen='envio'`, desde 2026-12-08): la paquetería no entregó (o la
+    venta se canceló en tránsito) y ML regresa el paquete **sin abrir reclamo**. Ver §3b.
 - Está separada de **Incidencias**, que es manual.
 - No escribe nada en ML: todo lo que viene de ML se lee por GET. Lo único que el usuario
   modifica es interno: la marca **Revisado** y las **evidencias**.
@@ -31,6 +34,7 @@
 | Arranque | `backend/main.py` | `sync_devoluciones.iniciar_scheduler()` |
 | Pantalla | `frontend/src/pages/Devoluciones.jsx` | Tabla, filtros, panel de detalle, evidencias |
 | Cliente HTTP | `frontend/src/services/api.js` | `listarDevoluciones`, `detalleDevolucion`, `actualizarDevolucion`, `subirEvidenciaDevolucion`, `descargarEvidenciaDevolucion` |
+| No entregados | `backend/services/envios_no_entregados.py` | Escáner de ventas canceladas: `GET /shipments/{id}` (+ una vez `/orders/{id}`) → casos `origen='envio'`; `normalizar_envio_no_entregado` |
 | CLI | `backend/scripts/reprocesar_devoluciones.py` | Reprocesa casos guardados (`--cuenta`, `--solo-historial`) |
 
 ## 3. Cómo entra la información (resumen)
@@ -56,6 +60,35 @@ refresco logístico (6 h)┘            │
 
 Tabla endpoint → columna: `docs/flujo-datos-api-devoluciones.md` §3.
 
+## 3b. Casos "No entregado" (sin reclamo, H7)
+
+```
+ventas_ml estado='Cancelada' ─ENVIO_CUBRE_VENTA─► envios_colecta (uno por paquete)
+        │  revisar_envios_no_entregados: cada 30 min; cada envío a lo más cada 6 h
+        ▼
+GET /shipments/{id} ──► sin date_shipped o delivered ─► caché final (no se vuelve a pedir)
+                    ──► not_delivered (o date_returned) y date_not_delivered >= 2026-11-12
+                        ─► [1a vez: GET /orders/{id} → motivo (cancel_detail) y productos]
+                        ─► ml_devoluciones origen='envio', claim_id='envio-<shipment_id>'
+```
+
+- **La señal es el envío**, no el motivo de cancelación. Subestado → estado logístico:
+  `returned` → entregado; `returned_to_hub`/`returning_to_sender`/… → en camino;
+  `damaged`/`lost`/`stolen`/`destroyed` → incidencia; otro → desconocido.
+- Destino: `seller_address` en COLECTA y `warehouse` en FULL (FULL no cuenta como
+  "Entregado al vendedor").
+- Se dejan de consultar al llegar a `entregado` o 45 días después del no-entregado.
+- No se crea si ya hay un caso **Reclamo** con el mismo `order_id` en la cuenta.
+- Sin reclamo no hay mediación, acción ni plazo: la pantalla dice "No aplica" y el filtro
+  Vencimiento los excluye.
+- El corte vive en `envios_no_entregados.CORTE`; los descartados en
+  `ml_envios_cancelados_consultados`.
+- 🔴 **Fallos (auditoría `api-guardian`):** un error de la cuenta (token inválido, sin
+  conexión) **corta el lote** al primer envío, igual que 3 errores seguidos. Sin ese corte,
+  cada envío repetiría el intento de refresh del token. Un envío que falla queda en la caché
+  con `intentos_fallidos` y espera 6 h. Tras 5 fallos, o con un 404 o un permiso negado, se
+  abandona (`final=1`). El reloj de 30 min avanza **antes** de escanear.
+
 ## 4. Datos guardados (`ml_devoluciones`, PK `cuenta_ml + claim_id`)
 
 | Origen | Columnas |
@@ -69,6 +102,7 @@ Tabla endpoint → columna: `docs/flujo-datos-api-devoluciones.md` §3.
 | Orden | `productos_json` (SKU, título, unidades, store_id) |
 | Historial | `mediacion_iniciada_por` (`reluvsa`/`cliente`/`mercado_libre`/`no_identificado`), `mediacion_fecha_apertura`, `mediacion_historial_consultado_en` |
 | Interno | `logistica_consultada_en`, `revisado`, `seguimiento_usuario`, `seguimiento_fecha` |
+| Origen | `origen` (`reclamo` por defecto / `envio`), `shipment_id`, `raw_envio` (allowlist del envío, sin direcciones) |
 
 **Internas, sobreviven a la resincronización:** `revisado`, `seguimiento_*` y las
 evidencias (`ml_devolucion_archivos`, archivos en `/data/uploads/devoluciones`).
@@ -84,13 +118,15 @@ Nada de esto se guarda; se recalcula en cada request:
   `ml_deposito_proveedor` (secundaria). Si tampoco, "No informado por ML".
 - **Albarán:** el de la venta cruzada.
 - **Mediación:** `stage == dispute`, o la acción `send_message_to_mediator` como respaldo.
-- **Estado logístico** y tramos: `normalizar_devolucion(raw_return)`.
+- **Estado logístico** y tramos: `normalizar_devolucion(raw_return)`; en casos `origen='envio'`,
+  `normalizar_envio_no_entregado(raw_envio)` (más `fechas_envio`), y las ventas se buscan por
+  `order_id` **y** por `pack_id = pack_id` (el envío es del carrito completo).
 
 ## 6. API interna (`/api/devoluciones`, `require_admin` en todo el router)
 
 | Método | Ruta | Uso |
 |---|---|---|
-| GET | `/api/devoluciones` | Lista. Filtros: `cuenta`, `almacen`, `mediacion`, `revisado`, `estado_logistico` (default `en_camino`; también `entregado_al_vendedor`, `todos`, `preparacion`, `entregado`, `incidencia`, `cancelado`, `desconocido`), `fecha_desde`/`fecha_hasta` (de solicitud, inclusivas), `vencimiento` (`24`/`48`/`72`/`vencido`/`sin_fecha`). Devuelve `total`, `almacenes`, `sin_revisar`, `sin_mediacion`, `logistica_consultada_en` e `items` |
+| GET | `/api/devoluciones` | Lista. Filtros: `cuenta`, `almacen`, `mediacion`, `revisado`, `estado_logistico` (default `en_camino`; también `entregado_al_vendedor`, `todos`, `preparacion`, `entregado`, `incidencia`, `cancelado`, `desconocido`), `fecha_desde`/`fecha_hasta` (de solicitud, inclusivas; en No entregado = fecha de no-entrega), `tipo` (`reclamo`/`no_entregado`), `vencimiento` (`24`/`48`/`72`/`vencido`/`sin_fecha`). Devuelve `total`, `almacenes`, `sin_revisar`, `sin_mediacion`, `logistica_consultada_en` e `items` |
 | GET | `/api/devoluciones/{cuenta}/{claim_id}` | Detalle más la lista de evidencias |
 | PATCH | `/api/devoluciones/{cuenta}/{claim_id}` | Sólo `{"revisado": bool}`; cualquier otro campo → 422 |
 | POST | `/api/devoluciones/{cuenta}/{claim_id}/evidencias` | JPG/PNG/PDF validados por firma; máx. 10 MB y 10 por caso (también hay trigger en BD) |
@@ -118,7 +154,11 @@ universo. No los filtres sólo en el React.
    `procesar_reclamo` no toca `revisado`/`seguimiento_*`.
 9. **El cruce con la venta es dentro de la cuenta.** El mismo `order_id` puede existir en
    las dos.
-10. **Cambios de esquema:** migración idempotente en `init_database()`, siguiendo
+10. **La cola de reclamos ignora `origen='envio'`.** `encolar_refresco_logistico` y
+    `reprocesar_existentes` filtran `origen='reclamo'`; sin eso encolarían
+    `/claims/envio-…`, que `CLAIM_RE` nunca procesa, y el aviso quedaría atorado.
+11. **No entregado: la señal es el envío** y sin `date_shipped` no es devolución.
+12. **Cambios de esquema:** migración idempotente en `init_database()`, siguiendo
     `_migrar_columna_logistica_devoluciones` y `_migrar_columnas_mediacion`.
 
 ## 8. Pruebas (correr con `backend/.venv/bin/python`)
@@ -126,6 +166,7 @@ universo. No los filtres sólo en el React.
 | Suite | Cubre |
 |---|---|
 | `scripts/test_devoluciones_e2e.py` | Cola, reintentos, sin devolución, cruce, filtros, marcas, evidencias, permisos, historial, **H1** |
+| `scripts/test_envios_no_entregados.py` | No entregados: subestados, privacidad, carrito, caché, corte, deduplicación, cola de reclamos, filtros Tipo/Entregado al vendedor, marcas |
 | `scripts/test_logistica_devoluciones.py` | Normalización, privacidad, migración, refresco, filtros logísticos |
 | `scripts/test_ml_client_solo_lectura.py` | Allowlist, refresh, **401 de permiso sin refresh**, log sin secretos |
 | `scripts/test_sync_ml_e2e.py`, `test_sync_automatica.py`, `test_poda_notificaciones.py` | La cola compartida y el cliente |

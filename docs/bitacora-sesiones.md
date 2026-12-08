@@ -3389,3 +3389,42 @@ Las 2 ventas de Gaby (noviembre) quedan fuera por decisión de Mario.
   bloque de años (los 127 que tienen dos números de 4 dígitos son modelos tipo `C2500 1988/2000`).
 - Tests: `test_publicaciones_vazlo.py` 53/53 (2 checks nuevos: sin bloques, rango que no cabe →
   una sola exclusión); las demás suites de publicaciones sin cambios.
+
+
+## 2026-12-08 — Devoluciones: casos "No entregado" (paquetes que regresan sin reclamo, H7)
+
+**Reporte de RELUVSA (junta):** las ventas que regresan porque no se pudieron entregar, o
+porque se cancelaron en tránsito, no aparecían en Devoluciones.
+
+- **Diagnóstico:** la sección sólo leía reclamos (`/post-purchase`), y en estos casos ML
+  **no abre reclamo**: cancela la orden él mismo y regresa el paquete por logística. Las
+  10 ventas de ejemplo estaban en `ventas_ml` como `Cancelada` (COLECTA, con envío) y
+  ninguna en `ml_devoluciones`.
+- **Verificación con la API** (28 GET autorizados por Mario, sin refrescar el token):
+  - En las 10, el envío trae `not_delivered`/`returned` con `date_shipped`,
+    `date_not_delivered` y `date_returned`.
+  - La orden trae `cancel_detail = shipment_not_delivered`, pedido por `meli`.
+  - En el contraste salieron `returned_to_hub` (viene de regreso), `damaged` y una
+    cancelación del comprador que también venía de regreso. **La señal es el envío, no el
+    motivo.**
+- **Decisiones de Mario:** corte 2026-11-12, aplicado a `date_not_delivered` (entran 7–8 de
+  los 10 ejemplos; el 4 y el 6 de noviembre quedan fuera). Se incluye FULL. Misma tabla,
+  con columna y filtro **Tipo**.
+- **Implementación:**
+  - Servicio nuevo `services/envios_no_entregados.py`, que el hilo de Devoluciones llama
+    cada 30 min; cada envío se consulta a lo más cada 6 h.
+  - Los casos van a `ml_devoluciones` con `origen='envio'` y
+    `claim_id='envio-<shipment_id>'`, así que heredan revisado, evidencias y filtros.
+  - Caché de descartados en `ml_envios_cancelados_consultados`.
+  - La cola de reclamos filtra `origen='reclamo'`.
+  - No se tocó `sync_ml.py`.
+- **`api-guardian`:** la 1ª versión salió RECHAZADA por los caminos de error, no por las
+  reglas de API. Con el token inválido, cada envío del lote habría repetido el refresh
+  (hasta 100 POST cada 30 min). Un envío roto se reintentaba cada 30 min para siempre. Y
+  una excepción inesperada repetía el ciclo cada 60 s. Corregido con: corte de lote ante
+  errores de cuenta o 3 seguidos, caché de fallos con espera de 6 h y abandono tras 5
+  fallos, el reloj guardado antes de escanear y, si un lote se corta, una pausa de ~6 h
+  para esa cuenta (re-auditoría: APROBADO).
+- **Pruebas:** `test_envios_no_entregados.py` (60 verificaciones) + suites de Devoluciones,
+  `ml_client` y sync automática en verde; build del frontend OK.
+- Docs: `docs/devoluciones.md` §3b y reglas 10–11; H7 en `docs/flujo-datos-api-devoluciones.md`.

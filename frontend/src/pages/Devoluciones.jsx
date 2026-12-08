@@ -6,8 +6,14 @@ const estadosLogisticos = [['en_camino', 'En camino'], ['todos', 'Todos'], ['pre
 const logistica = (valor) => estadosLogisticos.find(([key]) => key === valor)?.[1] || 'Desconocido';
 const destino = (valor) => ({ seller_address: 'Vendedor', warehouse: 'Depósito de Mercado Libre' }[valor] || 'Destino desconocido');
 
+const esEnvio = (item) => item.origen === 'envio';
+const tipoCaso = (item) => esEnvio(item) ? 'No entregado' : 'Reclamo';
+const subestados = { returned: 'Devuelto al remitente', returning_to_sender: 'En regreso al remitente', returned_to_hub: 'En regreso (en centro de distribución)', returning_to_hub: 'En regreso al centro de distribución', to_be_returned: 'Por devolver', return_to_sender: 'En regreso al remitente', damaged: 'Dañado', lost: 'Extraviado', stolen: 'Robado', destroyed: 'Destruido' };
+const estadoDevolucion = (item) => esEnvio(item) ? (subestados[item.estado_devolucion] || item.estado_devolucion) : item.estado_devolucion;
+
 const fecha = (value) => value ? new Date(value).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Monterrey' }) : 'Sin fecha';
 const plazo = (item, ahora) => {
+  if (esEnvio(item)) return { tipo: 'no_aplica', texto: 'Sin plazo: no hay reclamo', color: 'text-gray-500' };
   const limite = Date.parse(item.fecha_limite);
   if (!Number.isFinite(limite)) return { tipo: 'sin_fecha', texto: 'Sin fecha informada por ML', color: 'text-gray-500' };
   if (item.estado_ml !== 'opened') return { tipo: 'cerrado', texto: 'Caso cerrado', color: 'text-gray-500' };
@@ -21,10 +27,10 @@ const plazo = (item, ahora) => {
 
 const mostrar = (value) => value === null || value === undefined || value === '' ? 'Sin dato' : value;
 
-const iniciador = (item) => ({ reluvsa: 'RELUVSA', cliente: 'Cliente', mercado_libre: 'Mercado Libre', no_identificado: 'No identificado' }[item.mediacion_iniciada_por] || (item.mediacion_historial_consultado_en ? '—' : 'No identificado'));
+const iniciador = (item) => esEnvio(item) ? 'No aplica' : ({ reluvsa: 'RELUVSA', cliente: 'Cliente', mercado_libre: 'Mercado Libre', no_identificado: 'No identificado' }[item.mediacion_iniciada_por] || (item.mediacion_historial_consultado_en ? '—' : 'No identificado'));
 
 export default function Devoluciones() {
-  const [filtros, setFiltros] = useState({ cuenta: '', almacen: '', mediacion: '', revisado: '', estado_logistico: 'en_camino', fecha_desde: '', fecha_hasta: '', vencimiento: '' });
+  const [filtros, setFiltros] = useState({ cuenta: '', almacen: '', mediacion: '', revisado: '', estado_logistico: 'en_camino', fecha_desde: '', fecha_hasta: '', vencimiento: '', tipo: '' });
   const [ahora, setAhora] = useState(Date.now);
   useEffect(() => {
     const actualizar = () => setAhora(Date.now());
@@ -95,6 +101,8 @@ export default function Devoluciones() {
       if (campo === 'mediacion_iniciada_por') return iniciador(item);
       if (campo === 'numero_venta') return item.numero_venta;
       if (campo === 'estado') return item.estado_devolucion || item.estado_ml;
+      if (campo === 'origen') return tipoCaso(item);
+      if (campo === 'estado_devolucion') return estadoDevolucion(item);
       return item[campo];
     };
     return [...itemsFiltrados].sort((a, b) => {
@@ -136,6 +144,7 @@ export default function Devoluciones() {
       {filtro('estado_logistico', 'Estado logístico', [
         estadosLogisticos[0], ['entregado_al_vendedor', 'Entregado al vendedor'], ...estadosLogisticos.slice(1),
       ])}
+      {filtro('tipo', 'Tipo', [['', 'Todos'], ['reclamo', 'Reclamo'], ['no_entregado', 'No entregado']])}
       {filtro('cuenta', 'Cuenta', [['', 'Todas'], ['principal', 'Principal'], ['secundaria', 'Secundaria']])}
       {filtro('almacen', 'Almacén', [['', 'Todos'], ...almacenes.map((a) => [a, a])])}
       {filtro('mediacion', 'Mediación', [['', 'Todas'], ['true', 'Con mediación'], ['false', 'Sin mediación']])}
@@ -149,8 +158,9 @@ export default function Devoluciones() {
     <div className="flex gap-4 text-sm mb-4"><strong>{data.total} casos</strong><span>{data.sin_revisar} sin revisar</span><span>{data.sin_mediacion} sin mediación</span></div>
     <div className="overflow-x-auto bg-white rounded-lg border">
       <table className="min-w-full text-sm"><thead className="bg-gray-50 text-left"><tr>
-        {encabezado('Cuenta', 'cuenta_ml')}{encabezado('Venta', 'numero_venta')}{encabezado('SKU', 'sku')}{encabezado('Almacén', 'almacen')}{encabezado('Unidades reclamadas', 'unidades_reclamadas')}{encabezado('Motivo', 'motivo')}{encabezado('Fecha límite', 'fecha_limite')}{encabezado('Albarán', 'albaran')}{encabezado('Fecha albarán', 'fecha_albaran')}{encabezado('Estado logístico', 'estado_logistico')}{encabezado('Reclamo', 'estado_ml')}{encabezado('Devolución', 'estado_devolucion')}{encabezado('Mediación', 'mediacion')}{encabezado('Mediación iniciada por', 'mediacion_iniciada_por')}{encabezado('Revisión', 'revisado')}
+        {encabezado('Tipo', 'origen')}{encabezado('Cuenta', 'cuenta_ml')}{encabezado('Venta', 'numero_venta')}{encabezado('SKU', 'sku')}{encabezado('Almacén', 'almacen')}{encabezado('Unidades reclamadas', 'unidades_reclamadas')}{encabezado('Motivo', 'motivo')}{encabezado('Fecha límite', 'fecha_limite')}{encabezado('Albarán', 'albaran')}{encabezado('Fecha albarán', 'fecha_albaran')}{encabezado('Estado logístico', 'estado_logistico')}{encabezado('Reclamo', 'estado_ml')}{encabezado('Devolución', 'estado_devolucion')}{encabezado('Mediación', 'mediacion')}{encabezado('Mediación iniciada por', 'mediacion_iniciada_por')}{encabezado('Revisión', 'revisado')}
       </tr></thead><tbody>{itemsOrdenados.map((item) => <tr key={`${item.cuenta_ml}-${item.claim_id}`} className="border-t hover:bg-gray-50 cursor-pointer" onClick={() => abrir(item)}>
+        <td className="p-3 whitespace-nowrap"><span className={esEnvio(item) ? 'text-amber-800 font-medium' : ''}>{tipoCaso(item)}</span></td>
         <td className="p-3">{item.cuenta_ml === 'principal' ? 'Principal' : 'Secundaria'}</td>
         <td className="p-3 font-medium">{item.numero_venta || 'Pendiente de identificar'}{item.sin_cruce && item.numero_venta ? <span className="block text-xs text-amber-700">Sin cruce local</span> : null}</td>
         <td className="p-3">{mostrar(item.sku)}</td><td className="p-3">{mostrar(item.almacen)}</td>
@@ -159,26 +169,32 @@ export default function Devoluciones() {
         <td className="p-3">{item.fecha_albaran || 'Sin fecha'}</td><td className="p-3"><span className={item.estado_logistico === 'en_camino' ? 'text-blue-700 font-semibold' : 'font-medium'}>{logistica(item.estado_logistico)}</span>
           {(item.envios || []).filter(e => e.estado_logistico === 'entregado').map((e, idx) => <span key={idx} className="block text-xs text-gray-600">Entregado a {destino(e.destino)}</span>)}
           <span className="block text-xs text-gray-500">Consulta: {item.logistica_consultada_en ? fecha(item.logistica_consultada_en) : 'Pendiente'}</span></td>
-        <td className="p-3">{mostrar(item.estado_ml)}</td><td className="p-3">{mostrar(item.estado_devolucion)}</td>
-        <td className="p-3">{item.mediacion ? 'Con mediación' : 'Sin mediación'}</td><td className="p-3">{iniciador(item)}</td><td className="p-3">{item.revisado ? 'Revisado' : 'Sin revisar'}</td>
+        <td className="p-3">{esEnvio(item) ? 'No aplica' : mostrar(item.estado_ml)}</td><td className="p-3">{mostrar(estadoDevolucion(item))}</td>
+        <td className="p-3">{esEnvio(item) ? 'No aplica' : item.mediacion ? 'Con mediación' : 'Sin mediación'}</td><td className="p-3">{iniciador(item)}</td><td className="p-3">{item.revisado ? 'Revisado' : 'Sin revisar'}</td>
       </tr>)}</tbody></table>
       {!itemsFiltrados.length && <p className="p-6 text-gray-500">No hay devoluciones para estos filtros.</p>}
     </div>
     {detalle && <div className="fixed inset-0 z-50 bg-black/40 flex justify-end" onClick={() => setDetalle(null)}>
       <section className="bg-white w-full max-w-2xl h-full overflow-y-auto p-6 shadow-xl" onClick={(e) => e.stopPropagation()}>
-        <div className="flex justify-between items-start"><div><h2 className="text-xl font-bold">Devolución {detalle.claim_id}</h2>
+        <div className="flex justify-between items-start"><div><h2 className="text-xl font-bold">{esEnvio(detalle) ? `No entregado · envío ${detalle.shipment_id}` : `Devolución ${detalle.claim_id}`}</h2>
           <p className="text-sm text-gray-500">{detalle.cuenta_ml} · Venta {detalle.numero_venta || 'pendiente de identificar'}</p></div>
           <button onClick={() => setDetalle(null)} className="text-gray-500 text-xl" aria-label="Cerrar">×</button></div>
         <dl className="grid grid-cols-2 gap-3 my-6 text-sm">
           <div><dt className="text-gray-500">Estado logístico</dt><dd>{logistica(detalle.estado_logistico)}</dd></div>
           <div><dt className="text-gray-500">Última consulta satisfactoria</dt><dd>{detalle.logistica_consultada_en ? fecha(detalle.logistica_consultada_en) : 'Pendiente'}</dd></div>
-          <div><dt className="text-gray-500">Estado del reclamo</dt><dd>{mostrar(detalle.estado_ml)}</dd></div>
-          <div><dt className="text-gray-500">Estado de la devolución</dt><dd>{mostrar(detalle.estado_devolucion)}</dd></div>
-          <div><dt className="text-gray-500">Mediación iniciada por</dt><dd>{iniciador(detalle)} · {fecha(detalle.mediacion_fecha_apertura)}</dd></div>
-          <div><dt className="text-gray-500">Acción pendiente</dt><dd>{mostrar(detalle.accion_pendiente)}</dd></div>
+          <div><dt className="text-gray-500">Tipo</dt><dd>{esEnvio(detalle) ? 'No entregado (sin reclamo: ML canceló la venta y regresa el paquete)' : 'Reclamo'}</dd></div>
+          <div><dt className="text-gray-500">Estado del reclamo</dt><dd>{esEnvio(detalle) ? 'No aplica' : mostrar(detalle.estado_ml)}</dd></div>
+          <div><dt className="text-gray-500">{esEnvio(detalle) ? 'Estado del envío' : 'Estado de la devolución'}</dt><dd>{mostrar(estadoDevolucion(detalle))}</dd></div>
+          {esEnvio(detalle) ? <>
+            <div><dt className="text-gray-500">Despachado</dt><dd>{fecha(detalle.fechas_envio?.despachado)}</dd></div>
+            <div><dt className="text-gray-500">Declarado no entregado</dt><dd>{fecha(detalle.fechas_envio?.no_entregado)}</dd></div>
+            <div><dt className="text-gray-500">Devuelto al remitente</dt><dd>{detalle.fechas_envio?.devuelto ? fecha(detalle.fechas_envio.devuelto) : 'Aún no'}</dd></div>
+          </> : null}
+          <div><dt className="text-gray-500">Mediación iniciada por</dt><dd>{esEnvio(detalle) ? 'No aplica' : `${iniciador(detalle)} · ${fecha(detalle.mediacion_fecha_apertura)}`}</dd></div>
+          <div><dt className="text-gray-500">Acción pendiente</dt><dd>{esEnvio(detalle) ? 'No aplica' : mostrar(detalle.accion_pendiente)}</dd></div>
           <div><dt className="text-gray-500">Fecha límite</dt><dd>{fecha(detalle.fecha_limite)}{resumenPlazo(detalle)}</dd></div>
           <div><dt className="text-gray-500">Unidades reclamadas</dt><dd>{mostrar(detalle.unidades_reclamadas)}</dd></div>
-          <div><dt className="text-gray-500">Motivo</dt><dd>{mostrar(detalle.motivo)}</dd></div>
+          <div><dt className="text-gray-500">{esEnvio(detalle) ? 'Motivo de cancelación' : 'Motivo'}</dt><dd>{mostrar(detalle.motivo)}</dd></div>
           <div><dt className="text-gray-500">Almacén</dt><dd>{mostrar(detalle.almacen)}</dd></div>
           <div><dt className="text-gray-500">Albarán</dt><dd>{mostrar(detalle.albaran)}</dd></div>
           <div><dt className="text-gray-500">Fecha de albarán</dt><dd>{detalle.fecha_albaran || 'Sin fecha'}</dd></div>
@@ -187,7 +203,7 @@ export default function Devoluciones() {
         <h3 className="font-semibold mb-2">Envíos de la devolución</h3>
         <ul className="mb-6 text-sm space-y-2">{(detalle.envios || []).map((envio, idx) => <li key={idx} className="border rounded p-3">
           <strong>{logistica(envio.estado_logistico)}</strong> · {destino(envio.destino)}
-          <p>Envío: {mostrar(envio.id)} · Tipo: {mostrar(envio.tipo)} · Estado ML: {mostrar(envio.estado)}</p>
+          <p>Envío: {mostrar(envio.id)} · Tipo: {envio.tipo === 'no_entregado' ? 'Envío original no entregado' : mostrar(envio.tipo)} · Estado ML: {mostrar(subestados[envio.estado] || envio.estado)}</p>
           <p>Seguimiento: {mostrar(envio.seguimiento)}</p>
           {envio.estado_logistico === 'entregado' && envio.destino === 'warehouse' && <p className="text-amber-700">Entrega al depósito de Mercado Libre; recepción del proveedor sin confirmar.</p>}
         </li>)}</ul>
@@ -198,7 +214,7 @@ export default function Devoluciones() {
         <div className="flex gap-3 mb-2">
           <button disabled={saving} onClick={() => marcar('revisado', !detalle.revisado)} className="border rounded px-3 py-2 text-sm">{detalle.revisado ? 'Revisado ✓' : 'Sin revisar'}</button>
         </div>
-        <p className="text-xs text-gray-500 mb-6">Mediación: {detalle.mediacion ? 'Con mediación (estado derivado de Mercado Libre)' : 'Sin mediación (estado derivado de Mercado Libre)'}. Último cambio interno: {detalle.seguimiento_usuario || 'Sin cambios'} · {fecha(detalle.seguimiento_fecha)}.</p>
+        <p className="text-xs text-gray-500 mb-6">Mediación: {esEnvio(detalle) ? 'No aplica (sin reclamo)' : detalle.mediacion ? 'Con mediación (estado derivado de Mercado Libre)' : 'Sin mediación (estado derivado de Mercado Libre)'}. Último cambio interno: {detalle.seguimiento_usuario || 'Sin cambios'} · {fecha(detalle.seguimiento_fecha)}.</p>
         <h3 className="font-semibold mb-2">Evidencia</h3>
         <p className="text-xs text-gray-500 mb-2">JPG, PNG o PDF · máximo 10 MB cada uno · 10 archivos por caso</p>
         <input type="file" accept="image/jpeg,image/png,application/pdf" multiple disabled={saving} onChange={(e) => { subir([...e.target.files]); e.target.value = ''; }} />

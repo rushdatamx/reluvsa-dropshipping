@@ -537,6 +537,12 @@ Convenciones:
 - **Devoluciones** — 📘 **antes de cualquier cambio leer `docs/devoluciones.md`** (guía interna).
   H1 corregido 2026-12-04: `cancel_sale` no pide `/returns` y un 401 de permiso
   (`unauthorized_request_error`) ya no refresca el token (`MLRecursoNoAutorizado`).
+  ⭐ **2026-12-08 — casos "No entregado" (H7):** ML no abre reclamo cuando la paquetería no
+  entrega; cancela la orden y regresa el paquete. Ahora `services/envios_no_entregados.py`
+  los detecta por el **envío** (`not_delivered` + subestado) y los mete a `ml_devoluciones`
+  con `origen='envio'` (columna/filtro **Tipo**). Corte `date_not_delivered >= 2026-11-12`;
+  incluye FULL. 🔴 La cola de reclamos filtra `origen='reclamo'`, y un error de la cuenta
+  corta el lote (si no, cada envío repetiría el refresh del token). Ver `docs/devoluciones.md` §3b.
   Estado previo: **completa y desplegada en producción** (verificado 2026-12-04: el código de
   `routers/devoluciones.py`, `services/sync_devoluciones.py` y `services/logistica_devoluciones.py`
   es idéntico en local y en Railway). Incluye logística (En camino por defecto, sin corte fijo,

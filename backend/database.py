@@ -520,6 +520,19 @@ CREATE TABLE IF NOT EXISTS ml_postventa_sin_devolucion (
     comprobado_en TEXT NOT NULL,
     PRIMARY KEY (cuenta_ml, claim_id)
 );
+-- Caché de envíos de ventas canceladas ya consultados que NO son devolución física
+-- (p. ej. cancelados antes de despacharse). Evita volver a consultarlos en cada
+-- ciclo del escáner de services/envios_no_entregados.py. final=1 = no se revisa más.
+CREATE TABLE IF NOT EXISTS ml_envios_cancelados_consultados (
+    cuenta_ml TEXT NOT NULL,
+    shipment_id TEXT NOT NULL,
+    status TEXT,
+    substatus TEXT,
+    final INTEGER NOT NULL DEFAULT 0,
+    intentos_fallidos INTEGER NOT NULL DEFAULT 0,
+    consultado_en TEXT NOT NULL,
+    PRIMARY KEY (cuenta_ml, shipment_id)
+);
 CREATE TABLE IF NOT EXISTS ml_devolucion_archivos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     cuenta_ml TEXT NOT NULL,
@@ -615,6 +628,7 @@ def init_database():
         _migrar_columna_albaran(cursor)
         _migrar_columnas_mediacion(cursor)
         _migrar_columna_logistica_devoluciones(cursor)
+        _migrar_columnas_envio_no_entregado(cursor)
         _migrar_columna_pack_id(cursor)
         _migrar_columna_total_neto(cursor)
         _migrar_columnas_fuente_neto(cursor)
@@ -871,6 +885,25 @@ def _migrar_columna_logistica_devoluciones(cursor):
     cols = {r[1] for r in cursor.execute("PRAGMA table_info(ml_devoluciones)")}
     if "logistica_consultada_en" not in cols:
         cursor.execute("ALTER TABLE ml_devoluciones ADD COLUMN logistica_consultada_en TEXT")
+
+
+def _migrar_columnas_envio_no_entregado(cursor):
+    """Migración idempotente: casos de Devoluciones que NO vienen de un reclamo.
+
+    ML no abre reclamo cuando el paquete no se pudo entregar (o se canceló en
+    tránsito): cancela la orden y lo regresa por logística. Esos casos viven en
+    ml_devoluciones con origen='envio' y claim_id='envio-<shipment_id>'.
+    Ver services/envios_no_entregados.py y docs/devoluciones.md.
+    """
+    cols = {r[1] for r in cursor.execute("PRAGMA table_info(ml_devoluciones)")}
+    if "origen" not in cols:
+        cursor.execute("ALTER TABLE ml_devoluciones ADD COLUMN origen TEXT NOT NULL DEFAULT 'reclamo'")
+    for nombre in ("shipment_id", "raw_envio"):
+        if nombre not in cols:
+            cursor.execute(f"ALTER TABLE ml_devoluciones ADD COLUMN {nombre} TEXT")
+    cache = {r[1] for r in cursor.execute("PRAGMA table_info(ml_envios_cancelados_consultados)")}
+    if cache and "intentos_fallidos" not in cache:
+        cursor.execute("ALTER TABLE ml_envios_cancelados_consultados ADD COLUMN intentos_fallidos INTEGER NOT NULL DEFAULT 0")
 
 
 def _migrar_columnas_mediacion(cursor):

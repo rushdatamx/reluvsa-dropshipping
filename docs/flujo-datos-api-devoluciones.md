@@ -189,6 +189,29 @@ reintentos de H1 los alimenta.
 **H6 — `ml_api_log` no registra la cuenta ni el cuerpo del error**, lo que limita el
 diagnóstico de H1 y H5.
 
+**H7 — ✅ CORREGIDO 2026-12-08. Paquetes no entregados que regresan SIN reclamo.**
+- Reporte de RELUVSA en junta: ventas que vuelven porque no se pudieron entregar o se
+  cancelaron en tránsito **no aparecían** en Devoluciones.
+- **Causa:** ML no abre reclamo; cancela la orden él mismo y regresa el paquete por
+  logística. La sección sólo leía `/post-purchase`.
+- **Verificado (28 GET autorizados por Mario, 10 ventas de ejemplo + 3 de contraste):**
+  - `GET /shipments/{id}`: `status=not_delivered`, `substatus=returned`; `status_history`
+    con `date_shipped`, `date_not_delivered` y `date_returned`.
+  - `GET /orders/{id}`: `status=cancelled`, tag `not_delivered`, sin `mediations`;
+    `cancel_detail={group: shipment, code: shipment_not_delivered, requested_by: meli}`.
+  - Contraste: `returned_to_hub` = viene de regreso; `damaged` = incidencia. Una
+    cancelación del comprador (`buyer_cancel_express`, con mediación `cancel_purchase`)
+    también trae `returned_to_hub` → **la señal es el envío, no el motivo**.
+  - Las 10 estaban en `ventas_ml` como `Cancelada`, COLECTA, con envío en
+    `envios_colecta` y nada en `ml_devoluciones`. Volumen: 30–40 canceladas COLECTA al mes
+    (no todas salieron: sin `date_shipped` no hay devolución física).
+- **Corrección:** `services/envios_no_entregados.py` (escáner cada 30 min dentro del hilo
+  de Devoluciones; cada envío a lo más cada 6 h). Casos en `ml_devoluciones` con
+  `origen='envio'`, `claim_id='envio-<shipment_id>'`; caché de descartados en
+  `ml_envios_cancelados_consultados`. Corte: `date_not_delivered >= 2026-11-12` (Monterrey).
+  Incluye FULL (destino `warehouse`, no cuenta como "Entregado al vendedor").
+  Regresiones en `test_envios_no_entregados.py`.
+
 ## 8. Cómo repetir esta verificación
 
 Hay que hacer las consultas `SELECT` en modo `file:/data/dropshipping.db?mode=ro` con

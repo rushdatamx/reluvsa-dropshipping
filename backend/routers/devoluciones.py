@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from database import UPLOADS_DIR, get_db
 from models import UserInfo
 from routers.auth import require_admin
+from services.envios_no_entregados import normalizar_envio_no_entregado
 from services.logistica_devoluciones import normalizar_devolucion
 
 router = APIRouter(prefix="/api/devoluciones", tags=["devoluciones"], dependencies=[Depends(require_admin)])
@@ -33,7 +34,15 @@ def _caso(conn, cuenta, claim_id):
     if not row:
         raise HTTPException(404, "Devolución no encontrada")
     item = dict(row)
-    if item["order_id"]:
+    es_envio = item.get("origen") == "envio"
+    if es_envio and item["pack_id"]:
+        # No entregado: el envío es del paquete completo, así que se muestran todas
+        # sus ventas. 🔴 pack_id contra pack_id (nunca contra num_venta) y no NULL.
+        ventas = conn.execute("""SELECT num_venta, num_venta_origen, pack_id, sku, titulo, deposito,
+            albaran, fecha_albaran FROM ventas_ml WHERE cuenta_ml=?
+            AND (num_venta_origen=? OR (pack_id IS NOT NULL AND pack_id=?)) ORDER BY num_venta_origen""",
+            (cuenta, item["order_id"], item["pack_id"])).fetchall()
+    elif item["order_id"]:
         ventas = conn.execute("""SELECT num_venta, num_venta_origen, pack_id, sku, titulo, deposito,
             albaran, fecha_albaran FROM ventas_ml WHERE cuenta_ml=? AND num_venta_origen=?""",
             (cuenta, item["order_id"])).fetchall()
@@ -59,6 +68,14 @@ def _caso(conn, cuenta, claim_id):
         item["almacen"] = ", ".join(dict.fromkeys(by_id[s] for s in store_ids if s in by_id)) or "No informado por ML"
     item["albaran"] = ", ".join(dict.fromkeys(v["albaran"] for v in ventas if v["albaran"])) or None
     item["fecha_albaran"] = next((v["fecha_albaran"] for v in ventas if v["fecha_albaran"]), None)
+    raw_envio = item.pop("raw_envio", None)
+    if es_envio:
+        # Sin reclamo no hay mediación ni plazo de respuesta.
+        item["mediacion"] = False
+        item.pop("raw_claim", None)
+        item.pop("raw_return", None)
+        item.update(normalizar_envio_no_entregado(raw_envio))
+        return item
     claim = json.loads(item.get("raw_claim") or "{}")
     stage = claim.get("stage")
     item["mediacion"] = ((stage.lower() == "dispute") if stage else any(
@@ -81,7 +98,8 @@ def listar(cuenta: Optional[str] = None, almacen: Optional[str] = None,
            mediacion: Optional[bool] = None, revisado: Optional[bool] = None,
            estado_logistico: Literal["en_camino", "entregado_al_vendedor", "todos", "preparacion", "entregado", "incidencia", "cancelado", "desconocido"] = "en_camino",
            fecha_desde: Optional[date] = None, fecha_hasta: Optional[date] = None,
-           vencimiento: Optional[Literal["24", "48", "72", "vencido", "sin_fecha"]] = None):
+           vencimiento: Optional[Literal["24", "48", "72", "vencido", "sin_fecha"]] = None,
+           tipo: Optional[Literal["reclamo", "no_entregado"]] = None):
     if fecha_desde and fecha_hasta and fecha_desde > fecha_hasta:
         raise HTTPException(422, "La fecha inicial debe ser anterior a la final")
     with get_db() as conn:
@@ -89,7 +107,9 @@ def listar(cuenta: Optional[str] = None, almacen: Optional[str] = None,
         all_items = [_caso(conn, r["cuenta_ml"], r["claim_id"]) for r in rows]
     almacenes = sorted({a for i in all_items for a in (i["almacen"] or "").split(", ") if a})
     items = all_items
+    origen = {"reclamo": "reclamo", "no_entregado": "envio"}.get(tipo)
     items = [i for i in items if (not cuenta or i["cuenta_ml"] == cuenta)
+             and (origen is None or i["origen"] == origen)
              and (not almacen or almacen in (i["almacen"] or "").split(", "))
              and (mediacion is None or bool(i["mediacion"]) == mediacion)
              and (revisado is None or bool(i["revisado"]) == revisado)
@@ -99,6 +119,8 @@ def listar(cuenta: Optional[str] = None, almacen: Optional[str] = None,
     if vencimiento:
         now = datetime.now(timezone.utc)
         def coincide_plazo(item):
+            if item.get("origen") == "envio":
+                return False  # sin reclamo no hay plazo de respuesta que vigilar
             try:
                 limite = datetime.fromisoformat((item["fecha_limite"] or "").replace("Z", "+00:00"))
                 if limite.tzinfo is None:
