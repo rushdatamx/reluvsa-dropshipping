@@ -44,3 +44,6 @@ kits/
 
 # Exportes y stock del cliente
 actualizacion-stock/
+
+# Kits VAZLO: los Excel son datos del cliente (el script y la lógica sí se versionan)
+kits-vazlo/**/*.xlsx

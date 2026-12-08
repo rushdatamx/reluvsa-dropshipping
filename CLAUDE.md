@@ -591,6 +591,7 @@ Convenciones:
 | Media | **Módulo 2: costo de envío por línea** | Hoy el precio sale SIN envío (con aviso en la UI). Gaby debe dar peso/línea (~30 valores). Ver §9. |
 | Media | **Módulo 2: avisarle a Gaby lo del 13%** | ML lo cobra sobre el precio final; hoy ella publica con un método que le deja ~$15 corta por pieza. Ver §9. |
 | Media | **Módulo 2: VAZLO — validar con Gaby** | Desplegado 2026-12-03 (`master_vazlo`, commits `6b17b8f`/`1448314`). Falta: primera corrida real de Gaby (generar por línea), validar los alias de línea, decidir dónde van las fotos y vigilar la memoria (~340 MB al generar las 30.8k filas; sólo rangos desde 2026-12-07). Ver `docs/master-vazlo-publicaciones-masivas.md`. |
+| Media | **Módulo 2: Kits VAZLO — validar con Gaby** | Generados fuera del portal el 2026-12-07 con la regla del buscador de VAZLO (kit = marca+modelo+año+cilindraje+línea, separado por versión): `kits-vazlo/KITS VAZLO.xlsx`, 12,063 KVZ (4,166 a revisar). Falta: que Gaby valide, precio/stock de kit y decidir cómo publicarlos; al publicarlos, subir la pestaña de componentes al Módulo 1. Lógica: `kits-vazlo/LOGICA-KITS-VAZLO.md`. |
 | Baja | Rotar la password del admin `gaby@reluvsa.com` | Higiene, pendiente desde junio. |
 | Baja | Avisar por escrito al cliente | La app de ML debe quedarse en "Sin acceso" en *Publicación y sincronización* del DevCenter. |
 | Baja | UI `/mercadolibre`: columna "Procesada" | Muestra ✅ para notificaciones **descartadas** — se lee al revés. Cambiar por la etiqueta "descartada". |

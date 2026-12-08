@@ -3390,6 +3390,42 @@ Las 2 ventas de Gaby (noviembre) quedan fuera por decisión de Mario.
 - Tests: `test_publicaciones_vazlo.py` 53/53 (2 checks nuevos: sin bloques, rango que no cabe →
   una sola exclusión); las demás suites de publicaciones sin cambios.
 
+## 2026-12-07 — VAZLO: kits automáticos por LINEA (fuera del portal)
+
+**Pedido de Mario:** unir las 4 pestañas del master VAZLO en SOPORTE y crear kits de forma
+automática combinando LINEA por vehículo, para todas las familias.
+
+- Master unificado: 146,581 filas, 13,725 SKU. El lector actual del portal lo acepta tal cual
+  (99,121 publicaciones; 9 SKU UNIVERSAL con años `TODOS-TODOS`/`---` excluidos).
+- Script `kits-vazlo/generar_kits_vazlo.py` (Excel → Excel; no toca backend, BD ni API).
+  14 recetas en 4 familias → **7,686 kits `KVZ-#####`**, 26,054 filas en la pestaña `KITS`
+  (mismas columnas que SOPORTE), 19,432 en `KITS_COMPONENTES` (formato del uploader de kits
+  del Módulo 1) y 12,426 casos ambiguos en `KITS_REVISION` (nunca se adivina).
+- Decisiones de Mario: todas las familias, KVZ consecutivo, gemelo `-MX` preferido, KITS con
+  columnas de SOPORTE.
+- Hallazgos: los TOPES VKS ya son kit (2 topes + 2 cubrepolvos) → nunca se suma CUBRE POLVO;
+  CUBRE POLVO es de flecha (homocinética), no de amortiguador; bujes CHICO/GRANDE/PUNTA son
+  complementarios; 467 gemelos `-MX`; si ninguna pieza exige motor, el kit sale con `- -`.
+- Verificado: compatibilidad de cada componente por año (en el script), corrida determinista,
+  casos Sentra 2010 / Jetta 2005, y la pestaña KITS pasa por el lector VAZLO del portal sin
+  errores (24,471 publicaciones, 1,557 títulos > 60).
+- Pendiente con Gaby: validar recetas, nombres y cantidades; resolver KITS_REVISION; precio y
+  stock de kit; cómo publicarlos desde el portal. Lógica completa:
+  `kits-vazlo/LOGICA-KITS-VAZLO.md`. Los `.xlsx` de la carpeta están en `.gitignore`.
+
+### 2026-12-07 (tarde) — Kits VAZLO v2: la regla del buscador de VAZLO
+
+Mario no entendió las recetas de la v1 y mostró el buscador de vazloautoparts.com. En la
+pestaña Network se comprobó que la búsqueda es un GET
+`busqueda.php?ceMarca&ceModelo&ceAnio&ceCilind&ceLinea`: **un filtro**, sin lógica de kits ni
+filtro de posición o versión. Nueva regla: **kit = marca + modelo + año + cilindraje + línea →
+todas las piezas** (comprobado: Cavalier 2024 L3 1.3 soporte de motor = 8476H + 8607, igual
+que la web). Decisión de Mario (opción A): separar por versión AUT/STD, GASOLINA/DIESEL,
+2WD/4WD. La misma pieza en los dos lados es un par. Resultado: `kits-vazlo/KITS VAZLO.xlsx`
+con **12,063 kits** (4,166 marcados ¿REVISAR? por opciones que no son de versión) en una fila
+por kit con "productos que componen el kit". La v1 quedó en `kits-vazlo/v1-recetas/`.
+Lógica: `kits-vazlo/LOGICA-KITS-VAZLO.md`.
+
 
 ## 2026-12-08 — Devoluciones: casos "No entregado" (paquetes que regresan sin reclamo, H7)
 
@@ -3462,3 +3498,15 @@ devoluciones pero no son devoluciones"*. No hubo folios; se diagnosticó con los
   existentes en verde; `test_envios_no_entregados.py` pide `devolucion_fisica=todas` en sus
   consultas "todos". Simulación sobre prod: 213 ocultos, 0 casos en camino, entregados o en
   preparación ocultos, vista default "En camino" = 36.
+
+## 2026-12-08 — Devoluciones: tabla más legible
+
+**Pedido de la usuaria:** la tabla no dejaba ver toda la información.
+
+- Se quitaron de la **vista de la tabla** Almacén, Unidades reclamadas y Motivo. Siguen en la
+  API, en el panel de detalle y el filtro Almacén sigue funcionando.
+- La tabla tiene altura propia (`max-h-[75vh]`), encabezados fijos y se desplaza
+  **arrastrándola con el mouse**; un arrastre (> 5 px) no abre el detalle ni reordena.
+- El orden ascendente/descendente por título de columna ya existía; se agregó una línea de
+  ayuda para que se note.
+- Commit `3b4e9d8` (desplegado en Vercel). Contrato en `docs/devoluciones.md` §5a.
