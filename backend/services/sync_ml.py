@@ -448,7 +448,18 @@ def _traer_envio(order: dict, cuenta_ml: str = "principal") -> Tuple[Optional[di
     if not ship_id:
         return None, None
     ship = ml_client.get(f"/orders/{order['id']}/shipments", cuenta_ml=cuenta_ml)
-    sla = ml_client.get_opcional(f"/shipments/{ship_id}/sla", cuenta_ml=cuenta_ml)
+    # 🔴 El SLA es un dato SECUNDARIO: un fallo suyo NO puede costar la venta ni el
+    # envío (mismo criterio que el neto). ML responde 403 al /sla de algunos envíos
+    # (~110-190 al día, medido 2026-12-08) y antes eso descartaba la orden completa:
+    # ≥513 ventas faltaban en el portal. sla=None conserva el cumplio_sla existente.
+    # Los errores de la CUENTA (token, conexión) sí se propagan: no son del envío.
+    try:
+        sla = ml_client.get_opcional(f"/shipments/{ship_id}/sla", cuenta_ml=cuenta_ml)
+    except (ml_client.MLTokenInvalido, ml_client.MLNoConectado,
+            ml_client.MLNoConfigurado, ml_client.MLEscrituraProhibida):
+        raise
+    except ml_client.MLError:
+        sla = None
     return ship, sla
 
 

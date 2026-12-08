@@ -91,6 +91,7 @@ BILLING = {
                                              "detail_amount": 60.0}}]},
 }
 BILLING_CAIDO = [False]
+SLA_403 = [False]   # ML niega el /sla de algunos envíos (403)
 COLLECTIONS = {
     "PAY-1": {"net_received_amount": 999.0},   # NO debe usarse: facturación manda
     "PAY-3": {"net_received_amount": None},
@@ -152,6 +153,8 @@ def _handler(request: httpx.Request) -> httpx.Response:
         if col == "BOOM":   # fallo duro de ML (get_opcional NO lo absorbe: lanza MLError)
             return httpx.Response(500, json={"message": "boom"})
         return httpx.Response(200, json=col) if col is not None else httpx.Response(404, json={})
+    if path == "/shipments/SHIP-A/sla" and SLA_403[0]:
+        return httpx.Response(403, json={"message": "forbidden"})
     if path == "/shipments/SHIP-A/sla":
         return httpx.Response(200, json={"status": "on_time", "expected_date": ORDER_DT_STR})
     if path == "/shipments/SHIP-B/sla":
@@ -332,6 +335,31 @@ def main():
         ok(e is not None, "si facturación falla: el ENVÍO tampoco se pierde")
     finally:
         BILLING_CAIDO[0] = False
+
+    # --- Un 403 del /sla NO puede costar la venta ni el envío (2026-12-08) ---
+    # Antes, el 403 tiraba la orden completa: ≥513 ventas faltaban en prod.
+    with database.get_db() as conn:
+        conn.execute("DELETE FROM envios_colecta WHERE num_envio='SHIP-A'")
+        conn.execute("DELETE FROM ventas_ml WHERE num_venta='3000001'")
+    SLA_403[0] = True
+    try:
+        _, run_sla = _correr_sync("incremental")
+        with database.get_db() as conn:
+            v = conn.execute("SELECT * FROM ventas_ml WHERE num_venta='3000001'").fetchone()
+            e = conn.execute("SELECT * FROM envios_colecta WHERE num_envio='SHIP-A'").fetchone()
+        ok(v is not None and e is not None,
+           "SLA 403: la VENTA y el ENVÍO se guardan igual (antes se descartaba la orden)")
+        ok(e["cumplio_sla"] is None, "SLA 403: cumplio_sla queda NULL (no se inventa)")
+        ok(run_sla["errores"] == 0, "SLA 403: no cuenta como error de la orden")
+        # Con un SLA ya guardado, un 403 posterior NO lo borra.
+        with database.get_db() as conn:
+            conn.execute("UPDATE envios_colecta SET cumplio_sla=1 WHERE num_envio='SHIP-A'")
+        _correr_sync("incremental")
+        with database.get_db() as conn:
+            e = conn.execute("SELECT cumplio_sla FROM envios_colecta WHERE num_envio='SHIP-A'").fetchone()
+        ok(e["cumplio_sla"] == 1, "SLA 403 posterior: se CONSERVA el cumplio_sla ya guardado")
+    finally:
+        SLA_403[0] = False
 
     print("\n🎉 E2E DEL SYNC ML COMPLETO — TODO PASÓ")
 

@@ -3510,3 +3510,29 @@ devoluciones pero no son devoluciones"*. No hubo folios; se diagnosticó con los
 - El orden ascendente/descendente por título de columna ya existía; se agregó una línea de
   ayuda para que se note.
 - Commit `3b4e9d8` (desplegado en Vercel). Contrato en `docs/devoluciones.md` §5a.
+
+## 2026-12-08 — Sync: un 403 del SLA ya no descarta la venta
+
+**Cómo se encontró:** al revisar los 90 casos de Devoluciones "Sin cruce local" (diagnóstico
+sólo lectura contra prod):
+
+| Causa | Casos | Lectura |
+|---|---|---|
+| Reclamos de 2022 (fuera del histórico; ventas desde 2025-07-31) | 65 | Esperado; ya ocultos como "sin devolución física" |
+| Secundaria con venta anterior al 2026-10-10 (su backfill fue de 5 días, a propósito) | 21 | Esperado; todos cerrados |
+| Ventas recientes que la sync vio y **descartó** | 4 | **Bug** |
+
+**El bug:** `sync_ml._traer_envio` pedía `/shipments/{id}/sla` con `get_opcional`, que sólo
+tolera 404. ML responde **403** al SLA de algunos envíos (~110–190 al día desde que hay log,
+2026-11-08) → `MLError` → el `try` de `_procesar_filtro` tiraba la **orden completa** (ni venta
+ni envío). Medido: **≥513 ventas faltantes** en prod (452 principal, 61 secundaria; cota
+inferior porque `ml_sync_runs.detalle` guarda sólo los últimos 5 errores). No se investigó por
+qué ML niega ese SLA (requeriría un GET de diagnóstico).
+
+**Arreglo:** el SLA va en su propio `try` (mismo criterio que el neto). Errores de la cuenta
+(token, conexión, configuración, escritura) se propagan; cualquier otro `MLError` → `sla=None`,
+que **conserva** el `cumplio_sla` ya guardado. Regresión en `test_sync_ml_e2e.py` (falla sin el
+arreglo).
+
+**Decisión de Mario:** sólo hacia adelante; **no** se recupera el pasado. Las faltantes
+entrarán solas si ML vuelve a actualizarlas (la incremental filtra por `date_last_updated`).

@@ -156,6 +156,9 @@ publica. Columna `ventas_ml.total_neto`; convive con `total` (= `total_amount`).
 5. El 429 de facturación llega disfrazado de **400** (`[ML_DETAILS_BY_ORDER][429]`) →
    `ml_client.MLLimiteInterno`, que se reintenta con espera. No refresca el token.
 6. **El neto va en su PROPIO `try/except`**: un fallo suyo no cuesta la venta ni el envío.
+   🔴 **Igual el SLA** (`_traer_envio`, 2026-12-08): ML responde 403 al `/sla` de algunos
+   envíos y antes eso tiraba la orden completa (≥513 ventas perdidas). Fijado en
+   `test_sync_ml_e2e.py`.
 7. 🔴 **Retenciones sólo de pagos NO rechazados** (cada intento rechazado las repite en
    facturación) y **el cupón se resta sólo si ML lo COBRÓ**: `coupon_fee` de la collection
    (se consulta si la orden trae `order_has_discount`; en carritos `coupon_amount` miente). 🔴 NO usar `/orders/{id}/discounts`: lista cupones no
