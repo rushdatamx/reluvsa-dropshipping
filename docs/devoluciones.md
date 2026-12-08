@@ -183,6 +183,22 @@ urgente a lo que le faltan más días. Diagnóstico con 11 GET autorizados por M
   Antes una mediación cerrada sin webhook se quedaba "opened" para siempre (sale de las
   dos búsquedas de `reconciliar`).
 
+## 5d. Borrón y cuenta nueva: corte del 7-dic-2026 (2026-12-08)
+
+Pedido de RELUVSA: sólo se muestran los casos **iniciados desde el 7 de diciembre de 2026**
+(medianoche de Monterrey, `INICIO_VISIBLE` en `routers/devoluciones.py`). Reclamo = fecha
+de solicitud; No entregado = fecha de no-entrega (ambas en `creado_ml`).
+
+- Se aplica en `listar` **antes que cualquier filtro**: listado, contadores, almacenes y
+  Excel usan el mismo universo. El detalle por URL de un caso anterior sigue funcionando.
+- Los anteriores **NO se borran ni se dejan de sincronizar**: sólo se ocultan. Para volver
+  a verlos basta mover la constante.
+- Un caso sin `creado_ml` se muestra (ante la duda). En prod no hay ninguno.
+- Al aplicarlo (2026-12-08): 24 visibles (13 reclamos abiertos, 2 cerrados, 9 No
+  entregado); se ocultaron 875, **entre ellos 49 reclamos todavía abiertos**.
+- Las demás suites fijan `INICIO_VISIBLE` en el año 2000 porque sus casos son de oct–nov;
+  el corte tiene su propia prueba en `test_devoluciones_vencimiento.py`.
+
 ## 6. API interna (`/api/devoluciones`, `require_admin` en todo el router)
 
 | Método | Ruta | Uso |

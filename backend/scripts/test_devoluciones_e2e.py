@@ -13,6 +13,11 @@ from jose import jwt  # noqa: E402
 from openpyxl import Workbook  # noqa: E402
 from database import get_db, _migrar_columnas_mediacion  # noqa: E402
 from main import app  # noqa: E402
+import routers.devoluciones as _router_dev  # noqa: E402
+from datetime import datetime as _dt, timezone as _tz  # noqa: E402
+# Estas pruebas usan casos de oct-nov: se desactiva el corte "borrón y cuenta nueva"
+# (7-dic-2026). El corte tiene su propia prueba en test_devoluciones_vencimiento.py.
+_router_dev.INICIO_VISIBLE = _dt(2000, 1, 1, tzinfo=_tz.utc)
 from models import UserInfo  # noqa: E402
 from routers.auth import ALGORITHM, SECRET_KEY, require_admin  # noqa: E402
 from services import ml_client, sync_devoluciones, sync_ml  # noqa: E402

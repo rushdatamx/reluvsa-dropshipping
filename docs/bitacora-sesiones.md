@@ -3577,3 +3577,12 @@ urgencia. 21 columnas (las de la tabla más Almacén, Unidades reclamadas, Motiv
 Devolución física), encabezado amarillo, filtros y primera fila fija; fechas como fecha real
 de Excel en hora de Monterrey. Sin datos del comprador. Endpoint `def` (regla §8.API).
 Verificado en `test_devoluciones_vencimiento.py`.
+
+## 2026-12-08 — Devoluciones: borrón y cuenta nueva desde el 7-dic
+
+Pedido de RELUVSA vía Mario: que sólo aparezcan las devoluciones iniciadas desde el 7 de
+diciembre de 2026. Implementado en el backend (`INICIO_VISIBLE`, medianoche de Monterrey)
+para que tabla, contadores y Excel coincidan; el corte anterior (12-nov, `1d64a70`) vivía
+sólo en el React y se había quitado. Nada se borra y la sync sigue igual. En prod: 24
+casos visibles; quedan ocultos 875, entre ellos **49 reclamos aún abiertos** (señalado a
+Mario). Sin fecha de inicio → se muestra.

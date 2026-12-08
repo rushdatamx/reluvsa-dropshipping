@@ -197,7 +197,7 @@ export default function Devoluciones() {
   </th>;
 
   return <div>
-    <PageHeader title="Devoluciones" subtitle="Seguimiento logístico de devoluciones · Todas las fechas de solicitud" />
+    <PageHeader title="Devoluciones" subtitle="Seguimiento logístico de devoluciones · Casos iniciados desde el 7 de diciembre de 2026" />
     {error && <p role="alert" className="mb-4 rounded bg-red-50 text-red-700 p-3">{error}</p>}
     <div className="flex flex-wrap gap-4 mb-4">
       {filtro('estado_logistico', 'Estado logístico', [

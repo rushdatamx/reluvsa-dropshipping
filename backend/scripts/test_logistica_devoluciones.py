@@ -81,6 +81,11 @@ print('Logística de devoluciones: normalización, privacidad, migración y refr
 # confundir un reclamo cerrado con un retorno todavía en tránsito.
 from fastapi.testclient import TestClient
 from main import app
+import routers.devoluciones as _router_dev  # noqa: E402
+from datetime import datetime as _dt, timezone as _tz  # noqa: E402
+# Estas pruebas usan casos de oct-nov: se desactiva el corte "borrón y cuenta nueva"
+# (7-dic-2026). El corte tiene su propia prueba en test_devoluciones_vencimiento.py.
+_router_dev.INICIO_VISIBLE = _dt(2000, 1, 1, tzinfo=_tz.utc)
 from routers.auth import require_admin
 from models import UserInfo
 app.dependency_overrides[require_admin] = lambda: UserInfo(user_id=1, email="test@test.mx", rol="admin", proveedor_id=None)

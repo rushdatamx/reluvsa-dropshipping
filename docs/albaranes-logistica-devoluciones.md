@@ -30,7 +30,9 @@ es depósito de ML, nunca prueba de recepción del proveedor.
 
 `GET /api/devoluciones` usa `estado_logistico=en_camino` por defecto, acepta todos y
 cada categoría, fechas de solicitud opcionales (`fecha_desde`/`fecha_hasta`, inclusivas)
-y vencimiento. Listado y contadores aplican el mismo universo. No existe corte fijo.
+y vencimiento. Listado, contadores y Excel aplican el mismo universo. **Corte fijo desde
+2026-12-08:** sólo casos iniciados desde el 7-dic-2026 (`routers/devoluciones.py::INICIO_VISIBLE`,
+ver `docs/devoluciones.md` §5d).
 Reclamo, devolución y logística son campos independientes.
 
 `estado_logistico=entregado_al_vendedor` selecciona casos con al menos un tramo

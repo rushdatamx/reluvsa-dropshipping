@@ -24,6 +24,25 @@ MAX_FILE = 10 * 1024 * 1024
 TIPOS = {b"\xff\xd8\xff": ("image/jpeg", ".jpg"), b"\x89PNG\r\n\x1a\n": ("image/png", ".png"), b"%PDF-": ("application/pdf", ".pdf")}
 
 
+# "Borrón y cuenta nueva" (pedido de RELUVSA, 2026-12-08): sólo se muestran los casos
+# INICIADOS desde el 7-dic-2026, medianoche de Monterrey (UTC-6). Reclamo = fecha de
+# solicitud; No entregado = fecha de no-entrega (ambas en creado_ml). Los anteriores NO
+# se borran ni se dejan de sincronizar: sólo se ocultan. Se aplica en el backend para
+# que listado, contadores, almacenes y Excel usen el mismo universo.
+INICIO_VISIBLE = datetime(2026, 12, 7, 6, 0, tzinfo=timezone.utc)
+
+
+def _desde_corte(item):
+    if not item.get("creado_ml"):
+        return True  # ante la duda se MUESTRA (en prod no hay ninguno sin fecha, 2026-12-08)
+    try:
+        creado = datetime.fromisoformat(item["creado_ml"].replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    creado = creado if creado.tzinfo else creado.replace(tzinfo=timezone.utc)
+    return creado >= INICIO_VISIBLE
+
+
 class Seguimiento(BaseModel):
     revisado: Optional[bool] = None
 
@@ -114,7 +133,7 @@ def listar(cuenta: Optional[str] = None, almacen: Optional[str] = None,
         raise HTTPException(422, "La fecha inicial debe ser anterior a la final")
     with get_db() as conn:
         rows = conn.execute("SELECT cuenta_ml, claim_id FROM ml_devoluciones").fetchall()
-        all_items = [_caso(conn, r["cuenta_ml"], r["claim_id"]) for r in rows]
+        all_items = [i for i in (_caso(conn, r["cuenta_ml"], r["claim_id"]) for r in rows) if _desde_corte(i)]
     almacenes = sorted({a for i in all_items for a in (i["almacen"] or "").split(", ") if a})
     items = all_items
     origen = {"reclamo": "reclamo", "no_entregado": "envio"}.get(tipo)

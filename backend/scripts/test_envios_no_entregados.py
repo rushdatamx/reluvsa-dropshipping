@@ -20,6 +20,11 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from fastapi.testclient import TestClient  # noqa: E402
 from database import get_db, init_database  # noqa: E402
 from main import app  # noqa: E402
+import routers.devoluciones as _router_dev  # noqa: E402
+from datetime import datetime as _dt, timezone as _tz  # noqa: E402
+# Estas pruebas usan casos de oct-nov: se desactiva el corte "borrón y cuenta nueva"
+# (7-dic-2026). El corte tiene su propia prueba en test_devoluciones_vencimiento.py.
+_router_dev.INICIO_VISIBLE = _dt(2000, 1, 1, tzinfo=_tz.utc)
 from models import UserInfo  # noqa: E402
 from routers.auth import require_admin  # noqa: E402
 from services import envios_no_entregados as ene  # noqa: E402

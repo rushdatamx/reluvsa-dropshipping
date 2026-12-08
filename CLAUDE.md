@@ -552,6 +552,9 @@ Convenciones:
   **Devolución física** (Sí/No/Todas) los oculta; **no se borran**. 🔴 Ante un estado
   desconocido o un reclamo abierto sin retorno, se MUESTRA. Prod: 213 de 899 ocultos, 0 en
   camino o entregados. Ver `docs/devoluciones.md` §5b.
+  ⭐ **2026-12-08 — Borrón y cuenta nueva:** sólo se muestran casos iniciados desde el
+  **7-dic-2026** (`routers/devoluciones.py::INICIO_VISIBLE`); los anteriores se ocultan, no se
+  borran (incluye 49 reclamos aún abiertos). Ver `docs/devoluciones.md` §5d.
   ⭐ **2026-12-08 — Fecha de vencimiento:** `/detail` también en returns v2, la fecha se
   guarda aunque el turno sea del comprador/mediador, abiertos re-encolados cada 6 h y orden
   por urgencia. ⬜ Falta calibrar `DIAS_REVISION` (plazo para revisar la pieza devuelta: ML no

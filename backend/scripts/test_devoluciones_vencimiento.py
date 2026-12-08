@@ -22,6 +22,11 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from fastapi.testclient import TestClient  # noqa: E402
 from database import get_db  # noqa: E402
 from main import app  # noqa: E402
+import routers.devoluciones as _router_dev  # noqa: E402
+from datetime import datetime as _dt, timezone as _tz  # noqa: E402
+# Estas pruebas usan casos de oct-nov: se desactiva el corte "borrón y cuenta nueva"
+# (7-dic-2026). El corte tiene su propia prueba en test_devoluciones_vencimiento.py.
+_router_dev.INICIO_VISIBLE = _dt(2000, 1, 1, tzinfo=_tz.utc)
 from models import UserInfo  # noqa: E402
 from routers.auth import require_admin  # noqa: E402
 from services import logistica_devoluciones, ml_client, sync_devoluciones  # noqa: E402
@@ -235,6 +240,28 @@ try:
           and fila["Plazo"].startswith("Vence en"), f"vencimiento como fecha real de Excel + plazo + responsable ({fila})")
     cerrado = dict(zip(filas[0], next(f for f in filas[1:] if f[3] == "cerrado")))
     check(cerrado["Fecha de vencimiento"] is None and cerrado["Plazo"] == "Cerrado: sin acción pendiente", "cerrado sin plazo")
+    # --- Corte "borrón y cuenta nueva": sólo casos iniciados desde el 7-dic-2026 ---------
+    corte_real = _dt(2026, 12, 7, 6, 0, tzinfo=_tz.utc)
+    with get_db() as conn:
+        for cid, creado in (("previo", "2026-12-06T23:59:00.000-06:00"), ("justo", "2026-12-07T00:00:00.000-06:00"),
+                            ("sin_inicio", None)):
+            conn.execute("""INSERT INTO ml_devoluciones (cuenta_ml, claim_id, origen, estado_ml, creado_ml, raw_claim)
+                VALUES ('principal', ?, 'reclamo', 'opened', ?, '{"status": "opened"}')""", (cid, creado))
+    _router_dev.INICIO_VISIBLE = corte_real
+    try:
+        visibles = {i["claim_id"] for i in client.get("/api/devoluciones", params=params).json()["items"]}
+        excel = load_workbook(BytesIO(client.get("/api/devoluciones/export.xlsx", params=params).content)).active
+        en_excel = {f[3] for f in excel.iter_rows(min_row=2, values_only=True)}
+    finally:
+        _router_dev.INICIO_VISIBLE = _dt(2000, 1, 1, tzinfo=_tz.utc)
+    check("justo" in visibles and "previo" not in visibles,
+          "corte 7-dic: se ve el iniciado a medianoche de Monterrey; el de las 23:59 del 6-dic no")
+    check("sin_inicio" in visibles, "corte 7-dic: un caso sin fecha de inicio se MUESTRA (ante la duda)")
+    check(en_excel == visibles, "corte 7-dic: el Excel usa el mismo universo que la tabla")
+    with get_db() as conn:
+        check(conn.execute("SELECT COUNT(*) FROM ml_devoluciones WHERE claim_id='previo'").fetchone()[0] == 1,
+              "corte 7-dic: el caso anterior se OCULTA, no se borra")
+        conn.execute("DELETE FROM ml_devoluciones WHERE claim_id IN ('previo', 'justo', 'sin_inicio')")
     filtrado = load_workbook(BytesIO(client.get("/api/devoluciones/export.xlsx",
                              params={**params, "vencimiento": "vencido"}).content)).active
     check([f[3] for f in filtrado.iter_rows(min_row=2, values_only=True)] == ["muy_vencido", "vencido"],
