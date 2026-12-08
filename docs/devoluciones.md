@@ -74,7 +74,9 @@ GET /shipments/{id} ──► sin date_shipped o delivered ─► caché final (
 
 - **La señal es el envío**, no el motivo de cancelación. Subestado → estado logístico:
   `returned` → entregado; `returned_to_hub`/`returning_to_sender`/… → en camino;
-  `damaged`/`lost`/`stolen`/`destroyed` → incidencia; otro → desconocido.
+  `damaged`/`lost`/`stolen`/`destroyed`/`return_failed`/`pending_recovery` → incidencia;
+  FULL: `returned_to_warehouse` → entregado y `returning_to_warehouse` → en camino;
+  otro → desconocido. Los motivos en inglés se traducen al servir (`traducir_motivo`).
 - Destino: `seller_address` en COLECTA y `warehouse` en FULL (FULL no cuenta como
   "Entregado al vendedor").
 - Se dejan de consultar al llegar a `entregado` o 45 días después del no-entregado.

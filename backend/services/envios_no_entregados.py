@@ -49,13 +49,26 @@ SUBESTADOS = {
     "returning_to_sender": "en_camino", "returned_to_hub": "en_camino",
     "returning_to_hub": "en_camino", "to_be_returned": "en_camino",
     "return_to_sender": "en_camino",
+    # FULL regresa a la bodega de ML (observado en prod 2026-12-08).
+    "returned_to_warehouse": "entregado", "returning_to_warehouse": "en_camino",
     "damaged": "incidencia", "lost": "incidencia",
     "stolen": "incidencia", "destroyed": "incidencia",
+    "return_failed": "incidencia", "pending_recovery": "incidencia",
 }
 MOTIVOS = {
     "shipment_not_delivered": "Envío no entregado",
     "buyer_cancel_express": "Cancelada por el comprador en tránsito",
 }
+# Descripciones en inglés que ML manda sin código conocido. Se traducen AL SERVIR
+# (traducir_motivo), así también se corrigen los casos ya guardados.
+MOTIVOS_DESCRIPCION = {
+    "The shipment was not delivered": "Envío no entregado",
+    "Mediations cancel the order": "Cancelada por una mediación",
+}
+
+
+def traducir_motivo(motivo):
+    return MOTIVOS_DESCRIPCION.get(motivo, motivo)
 _FECHAS = ("date_shipped", "date_first_visit", "date_not_delivered", "date_returned",
            "date_delivered", "date_cancelled")
 

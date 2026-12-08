@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from database import UPLOADS_DIR, get_db
 from models import UserInfo
 from routers.auth import require_admin
-from services.envios_no_entregados import normalizar_envio_no_entregado
+from services.envios_no_entregados import normalizar_envio_no_entregado, traducir_motivo
 from services.logistica_devoluciones import normalizar_devolucion
 
 router = APIRouter(prefix="/api/devoluciones", tags=["devoluciones"], dependencies=[Depends(require_admin)])
@@ -72,6 +72,7 @@ def _caso(conn, cuenta, claim_id):
     if es_envio:
         # Sin reclamo no hay mediación ni plazo de respuesta.
         item["mediacion"] = False
+        item["motivo"] = traducir_motivo(item["motivo"])
         item.pop("raw_claim", None)
         item.pop("raw_return", None)
         item.update(normalizar_envio_no_entregado(raw_envio))

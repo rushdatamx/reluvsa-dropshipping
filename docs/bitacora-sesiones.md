@@ -3428,3 +3428,10 @@ porque se cancelaron en tránsito, no aparecían en Devoluciones.
 - **Pruebas:** `test_envios_no_entregados.py` (60 verificaciones) + suites de Devoluciones,
   `ml_client` y sync automática en verde; build del frontend OK.
 - Docs: `docs/devoluciones.md` §3b y reglas 10–11; H7 en `docs/flujo-datos-api-devoluciones.md`.
+- **Verificación en producción (deploy `0f825cf`):** 59 casos "No entregado" en las dos
+  cuentas; 8 de los 10 ejemplos de la junta aparecen (los otros 2 son anteriores al corte,
+  como se anticipó). Cero avisos `envio-` atorados, 5 `POST /oauth/token` en el día (lo
+  normal) y 157 GET a `/shipments`, todos con 200. FULL usa subestados propios
+  (`returned_to_warehouse`, `returning_to_warehouse`, `return_failed`, `pending_recovery`)
+  y el motivo "Mediations cancel the order" llegaba en inglés: ambos se agregaron al mapeo,
+  que se aplica al servir, así que también corrigen los casos ya guardados.

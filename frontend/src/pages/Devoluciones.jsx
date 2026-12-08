@@ -8,7 +8,7 @@ const destino = (valor) => ({ seller_address: 'Vendedor', warehouse: 'Depósito 
 
 const esEnvio = (item) => item.origen === 'envio';
 const tipoCaso = (item) => esEnvio(item) ? 'No entregado' : 'Reclamo';
-const subestados = { returned: 'Devuelto al remitente', returning_to_sender: 'En regreso al remitente', returned_to_hub: 'En regreso (en centro de distribución)', returning_to_hub: 'En regreso al centro de distribución', to_be_returned: 'Por devolver', return_to_sender: 'En regreso al remitente', damaged: 'Dañado', lost: 'Extraviado', stolen: 'Robado', destroyed: 'Destruido' };
+const subestados = { returned: 'Devuelto al remitente', returning_to_sender: 'En regreso al remitente', returned_to_hub: 'En regreso (en centro de distribución)', returning_to_hub: 'En regreso al centro de distribución', to_be_returned: 'Por devolver', return_to_sender: 'En regreso al remitente', returned_to_warehouse: 'Devuelto a bodega de ML', returning_to_warehouse: 'En regreso a bodega de ML', damaged: 'Dañado', lost: 'Extraviado', stolen: 'Robado', destroyed: 'Destruido', return_failed: 'Falló la devolución', pending_recovery: 'Pendiente de recuperar', delayed: 'Demorado' };
 const estadoDevolucion = (item) => esEnvio(item) ? (subestados[item.estado_devolucion] || item.estado_devolucion) : item.estado_devolucion;
 
 const fecha = (value) => value ? new Date(value).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Monterrey' }) : 'Sin fecha';
