@@ -188,6 +188,7 @@ urgente a lo que le faltan más días. Diagnóstico con 11 GET autorizados por M
 | Método | Ruta | Uso |
 |---|---|---|
 | GET | `/api/devoluciones` | Lista. Filtros: `cuenta`, `almacen`, `mediacion`, `revisado`, `estado_logistico` (default `en_camino`; también `entregado_al_vendedor`, `todos`, `preparacion`, `entregado`, `incidencia`, `cancelado`, `desconocido`), `fecha_desde`/`fecha_hasta` (de solicitud, inclusivas; en No entregado = fecha de no-entrega), `tipo` (`reclamo`/`no_entregado`), `vencimiento` (`24`/`48`/`72`/`vencido`/`sin_fecha`), `devolucion_fisica` (`si` default / `no` / `todas`, §5b). Devuelve `total`, `ocultos_sin_devolucion` (los que pasan los demás filtros pero quedan fuera por `devolucion_fisica=si`), `almacenes`, `sin_revisar`, `sin_mediacion`, `logistica_consultada_en` e `items` |
+| GET | `/api/devoluciones/export.xlsx` | Excel con los **mismos filtros y el mismo orden** que el listado (reusa `listar`); 21 columnas, sin datos del comprador; fechas en hora de Monterrey. Es `def` (no `async`) |
 | GET | `/api/devoluciones/{cuenta}/{claim_id}` | Detalle más la lista de evidencias |
 | PATCH | `/api/devoluciones/{cuenta}/{claim_id}` | Sólo `{"revisado": bool}`; cualquier otro campo → 422 |
 | POST | `/api/devoluciones/{cuenta}/{claim_id}/evidencias` | JPG/PNG/PDF validados por firma; máx. 10 MB y 10 por caso (también hay trigger en BD) |

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import PageHeader from '../components/PageHeader';
-import { actualizarDevolucion, descargarEvidenciaDevolucion, detalleDevolucion, listarDevoluciones, subirEvidenciaDevolucion } from '../services/api';
+import { actualizarDevolucion, descargarEvidenciaDevolucion, detalleDevolucion, exportarDevolucionesExcel, listarDevoluciones, subirEvidenciaDevolucion } from '../services/api';
 
 const estadosLogisticos = [['en_camino', 'En camino'], ['todos', 'Todos'], ['preparacion', 'Preparación'], ['entregado', 'Entregado'], ['incidencia', 'Incidencia'], ['cancelado', 'Cancelado'], ['desconocido', 'Desconocido']];
 const logistica = (valor) => estadosLogisticos.find(([key]) => key === valor)?.[1] || 'Desconocido';
@@ -87,13 +87,29 @@ export default function Devoluciones() {
     if (arrastre.current?.movido) { e.stopPropagation(); e.preventDefault(); }
   };
 
+  const paramsDeFiltros = useCallback(() => Object.fromEntries(Object.entries(filtros).filter(([, v]) => v !== '')), [filtros]);
+  const [exportando, setExportando] = useState(false);
+  // El Excel usa los MISMOS filtros que la tabla y el orden por urgencia del backend.
+  const exportar = async () => {
+    setExportando(true);
+    try {
+      const { data: blob } = await exportarDevolucionesExcel(paramsDeFiltros());
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url; link.download = `devoluciones_${new Date().toISOString().slice(0, 10)}.xlsx`; link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setError('');
+    } catch (e) { setError('No se pudo exportar el Excel'); }
+    finally { setExportando(false); }
+  };
+
   const cargar = useCallback(async () => {
     try {
-      const params = Object.fromEntries(Object.entries(filtros).filter(([, v]) => v !== ''));
+      const params = paramsDeFiltros();
       setData((await listarDevoluciones(params)).data);
       setError('');
     } catch (e) { setError(e.response?.data?.detail || 'No se pudieron cargar las devoluciones'); }
-  }, [filtros]);
+  }, [paramsDeFiltros]);
   useEffect(() => { cargar(); }, [cargar]);
 
   const abrir = async (item) => {
@@ -199,8 +215,13 @@ export default function Devoluciones() {
       </label>)}
     </div>
     <p className="text-xs text-gray-500 mb-3">Plazo para responder informado por ML · Horario de Monterrey · Última consulta logística del conjunto: {data.logistica_consultada_en ? fecha(data.logistica_consultada_en) : 'Pendiente de consulta en uno o más casos'}. Refresco cada seis horas; cada caso muestra la fecha de sus datos.</p>
-    <div className="flex gap-4 text-sm mb-4"><strong>{data.total} casos</strong><span>{data.sin_revisar} sin revisar</span><span>{data.sin_mediacion} sin mediación</span>
-      {data.ocultos_sin_devolucion > 0 && <button type="button" className="text-gray-500 underline hover:text-blue-700" onClick={() => setFiltros({ ...filtros, devolucion_fisica: 'todas' })}>{data.ocultos_sin_devolucion} sin devolución física ocultos · ver</button>}</div>
+    <div className="flex flex-wrap items-center gap-4 text-sm mb-4"><strong>{data.total} casos</strong><span>{data.sin_revisar} sin revisar</span><span>{data.sin_mediacion} sin mediación</span>
+      {data.ocultos_sin_devolucion > 0 && <button type="button" className="text-gray-500 underline hover:text-blue-700" onClick={() => setFiltros({ ...filtros, devolucion_fisica: 'todas' })}>{data.ocultos_sin_devolucion} sin devolución física ocultos · ver</button>}
+      <button type="button" onClick={exportar} disabled={exportando || !data.total}
+        title="Descarga los casos con los filtros actuales, ordenados por urgencia"
+        className="ml-auto rounded border border-gray-300 bg-white px-3 py-1.5 font-medium text-gray-800 hover:bg-gray-50 disabled:opacity-50">
+        {exportando ? 'Exportando…' : 'Exportar Excel'}
+      </button></div>
     <p className="text-xs text-gray-500 mb-2">Haz clic en el título de una columna para ordenar (ascendente / descendente). Arrastra la tabla con el mouse para desplazarte.</p>
     <div ref={tablaRef} onMouseDown={iniciarArrastre} onClickCapture={anularClicTrasArrastre}
       className={`overflow-auto max-h-[75vh] bg-white rounded-lg border select-none ${arrastrando ? 'cursor-grabbing' : 'cursor-grab'}`}>

@@ -1,4 +1,5 @@
 """Seguimiento interno de devoluciones reales de Mercado Libre (sólo admin)."""
+import io
 import json
 import sqlite3
 import uuid
@@ -7,7 +8,7 @@ from pathlib import Path
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
 from database import UPLOADS_DIR, get_db
@@ -155,6 +156,137 @@ def listar(cuenta: Optional[str] = None, almacen: Optional[str] = None,
             "logistica_consultada_en": min((i["logistica_consultada_en"] for i in items), default=None)
                 if all(i["logistica_consultada_en"] for i in items) else None,
             "items": items}
+
+
+# ── Exportar a Excel ────────────────────────────────────────────────────────────
+# Usa listar() con los MISMOS filtros: el Excel trae los mismos casos y en el mismo
+# orden (por urgencia) que la tabla. Sin datos del comprador. 🔴 Es `def`, no
+# `async def`: armar el libro en el event loop trabaría todo el portal (§8.API).
+_TZ_MTY = None
+_ESTADOS_LOG = {"en_camino": "En camino", "preparacion": "Preparación", "entregado": "Entregado",
+                "incidencia": "Incidencia", "cancelado": "Cancelado", "desconocido": "Desconocido"}
+_RESPONSABLES = {"reluvsa": "Responde RELUVSA", "comprador": "Turno del comprador",
+                 "mediador": "Turno de Mercado Libre", "no_identificado": "Responsable no informado"}
+_INICIADOR = {"reluvsa": "RELUVSA", "cliente": "Cliente", "mercado_libre": "Mercado Libre",
+              "no_identificado": "No identificado"}
+_SUBESTADOS = {"returned": "Devuelto al remitente", "returning_to_sender": "En regreso al remitente",
+               "returned_to_hub": "En regreso (en centro de distribución)",
+               "returning_to_hub": "En regreso al centro de distribución", "to_be_returned": "Por devolver",
+               "return_to_sender": "En regreso al remitente", "returned_to_warehouse": "Devuelto a bodega de ML",
+               "returning_to_warehouse": "En regreso a bodega de ML", "damaged": "Dañado", "lost": "Extraviado",
+               "stolen": "Robado", "destroyed": "Destruido", "return_failed": "Falló la devolución",
+               "pending_recovery": "Pendiente de recuperar", "delayed": "Demorado"}
+COLUMNAS_EXCEL = ["Tipo", "Cuenta", "Venta", "Reclamo / envío", "SKU", "Almacén", "Fecha de vencimiento",
+                  "Plazo", "Quién debe actuar", "Albarán", "Fecha albarán", "Estado logístico",
+                  "Estado del reclamo", "Devolución", "Mediación", "Mediación iniciada por", "Revisión",
+                  "Unidades reclamadas", "Motivo", "Devolución física", "Fecha de solicitud"]
+
+
+def _fecha_local(valor):
+    """ISO de ML → datetime de Monterrey sin zona (Excel no admite zonas)."""
+    global _TZ_MTY
+    if not valor:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(valor).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt
+    if _TZ_MTY is None:
+        from zoneinfo import ZoneInfo
+        _TZ_MTY = ZoneInfo("America/Monterrey")
+    return dt.astimezone(_TZ_MTY).replace(tzinfo=None)
+
+
+def _texto_plazo(item, ahora):
+    """Mismo texto que la columna de la pantalla (plazo() en Devoluciones.jsx)."""
+    if item.get("origen") == "envio":
+        return "No entregado: sin reclamo"
+    if not item.get("vencimiento"):
+        return "Abierto: ML no informó fecha" if item.get("estado_ml") == "opened" else "Cerrado: sin acción pendiente"
+    limite = datetime.fromisoformat(item["vencimiento"].replace("Z", "+00:00"))
+    limite = limite if limite.tzinfo else limite.replace(tzinfo=timezone.utc)
+    restante = (limite - ahora).total_seconds()
+    minutos = max(1, int(-(-abs(restante) // 60)))
+    duracion = (f"{minutos // 1440} d {(minutos % 1440) // 60} h" if minutos >= 1440
+                else f"{minutos // 60} h {minutos % 60} min")
+    return f"Vencido hace {duracion}" if restante <= 0 else f"Vence en {duracion}"
+
+
+def _fila_excel(item, ahora):
+    es_envio = item.get("origen") == "envio"
+    quien = ("Revisar pieza devuelta" if item.get("vencimiento_tipo") == "revision"
+             else _RESPONSABLES.get(item.get("vencimiento_responsable"))) if item.get("vencimiento") else None
+    entregas = [f"Entregado a {'Depósito de Mercado Libre' if e.get('destino') == 'warehouse' else 'Vendedor'}"
+                for e in item.get("envios") or [] if e.get("estado_logistico") == "entregado"]
+    estado_log = _ESTADOS_LOG.get(item.get("estado_logistico"), "Desconocido")
+    devolucion = item.get("estado_devolucion")
+    if es_envio:
+        devolucion = _SUBESTADOS.get(devolucion, devolucion)
+    return [
+        "No entregado" if es_envio else "Reclamo",
+        "Principal" if item.get("cuenta_ml") == "principal" else "Secundaria",
+        item.get("numero_venta"),
+        item.get("shipment_id") if es_envio else item.get("claim_id"),
+        item.get("sku"),
+        item.get("almacen"),
+        _fecha_local(item.get("vencimiento")),
+        _texto_plazo(item, ahora),
+        quien,
+        item.get("albaran"),
+        item.get("fecha_albaran"),
+        " · ".join([estado_log, *entregas]),
+        "No aplica" if es_envio else {"opened": "Abierto", "closed": "Cerrado"}.get(item.get("estado_ml"), item.get("estado_ml")),
+        devolucion,
+        "No aplica" if es_envio else ("Con mediación" if item.get("mediacion") else "Sin mediación"),
+        "No aplica" if es_envio else _INICIADOR.get(item.get("mediacion_iniciada_por"), "No identificado"),
+        "Revisado" if item.get("revisado") else "Sin revisar",
+        item.get("unidades_reclamadas"),
+        item.get("motivo"),
+        "Sí" if item.get("devolucion_fisica") else f"No: {item.get('sin_devolucion_motivo') or 'sin detalle'}",
+        _fecha_local(item.get("creado_ml")),
+    ]
+
+
+@router.get("/export.xlsx")
+def exportar_excel(cuenta: Optional[str] = None, almacen: Optional[str] = None,
+                   mediacion: Optional[bool] = None, revisado: Optional[bool] = None,
+                   estado_logistico: Literal["en_camino", "entregado_al_vendedor", "todos", "preparacion", "entregado", "incidencia", "cancelado", "desconocido"] = "en_camino",
+                   fecha_desde: Optional[date] = None, fecha_hasta: Optional[date] = None,
+                   vencimiento: Optional[Literal["24", "48", "72", "vencido", "sin_fecha"]] = None,
+                   tipo: Optional[Literal["reclamo", "no_entregado"]] = None,
+                   devolucion_fisica: Literal["si", "no", "todas"] = "si"):
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    from openpyxl.utils import get_column_letter
+    datos = listar(cuenta=cuenta, almacen=almacen, mediacion=mediacion, revisado=revisado,
+                   estado_logistico=estado_logistico, fecha_desde=fecha_desde, fecha_hasta=fecha_hasta,
+                   vencimiento=vencimiento, tipo=tipo, devolucion_fisica=devolucion_fisica)
+    ahora = datetime.now(timezone.utc)
+    libro = Workbook()
+    hoja = libro.active
+    hoja.title = "Devoluciones"
+    hoja.append(COLUMNAS_EXCEL)
+    for celda in hoja[1]:
+        celda.font = Font(bold=True)
+        celda.fill = PatternFill("solid", fgColor="FFED00")
+    for item in datos["items"]:
+        hoja.append(_fila_excel(item, ahora))
+    for col in ("G", "U"):
+        for celda in hoja[col][1:]:
+            celda.number_format = "dd/mm/yyyy hh:mm"
+    anchos = [13, 11, 20, 16, 18, 18, 18, 22, 24, 14, 14, 30, 16, 20, 15, 20, 12, 10, 34, 40, 18]
+    for i, ancho in enumerate(anchos, start=1):
+        hoja.column_dimensions[get_column_letter(i)].width = ancho
+    hoja.freeze_panes = "A2"
+    hoja.auto_filter.ref = hoja.dimensions
+    buf = io.BytesIO()
+    libro.save(buf)
+    nombre = f"devoluciones_{datetime.now(timezone.utc).date().isoformat()}.xlsx"
+    return StreamingResponse(iter([buf.getvalue()]),
+                             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": f"attachment; filename={nombre}"})
 
 
 @router.get("/{cuenta}/{claim_id}")

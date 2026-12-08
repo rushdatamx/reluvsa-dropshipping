@@ -3567,3 +3567,13 @@ re-encolado.
 ⬜ **Pendiente:** `DIAS_REVISION` (días para revisar la pieza) se calibra con la fecha exacta
 que Gaby ve en ML para 2000015864246421. Mientras sea `None`, el plazo de revisión no se
 muestra.
+
+## 2026-12-08 — Devoluciones: botón Exportar Excel
+
+Pedido de Mario. `GET /api/devoluciones/export.xlsx` reusa `listar()` con los mismos
+filtros, así que el archivo trae los mismos casos y en el mismo orden (por urgencia) que la
+tabla; si el usuario reordenó con clic en un título, el Excel conserva el orden por
+urgencia. 21 columnas (las de la tabla más Almacén, Unidades reclamadas, Motivo y
+Devolución física), encabezado amarillo, filtros y primera fila fija; fechas como fecha real
+de Excel en hora de Monterrey. Sin datos del comprador. Endpoint `def` (regla §8.API).
+Verificado en `test_devoluciones_vencimiento.py`.

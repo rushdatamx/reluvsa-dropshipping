@@ -211,6 +211,34 @@ try:
     check(venc("vencido") == ["muy_vencido", "vencido"], "filtro Vencidos usa la fecha de vencimiento")
     check(venc("24") == ["cercano"], "filtro Próximas 24 horas")
     check(set(venc("sin_fecha")) == {"sin_fecha", "cerrado"}, "filtro Sin fecha: reclamos sin vencimiento (no los No entregado)")
+
+    # --- Exportar Excel -----------------------------------------------------------------
+    import inspect
+    from io import BytesIO
+    from openpyxl import load_workbook
+    from routers import devoluciones as router_dev
+    check(not inspect.iscoroutinefunction(router_dev.exportar_excel),
+          "export.xlsx es `def` (no traba el event loop del portal)")
+    params = {"estado_logistico": "todos", "devolucion_fisica": "todas"}
+    resp = client.get("/api/devoluciones/export.xlsx", params=params)
+    check(resp.status_code == 200 and "spreadsheetml" in resp.headers["content-type"]
+          and "attachment" in resp.headers["content-disposition"], "export.xlsx responde un archivo de Excel")
+    hoja = load_workbook(BytesIO(resp.content)).active
+    filas = list(hoja.iter_rows(values_only=True))
+    check(list(filas[0]) == router_dev.COLUMNAS_EXCEL, "encabezados del Excel")
+    ids = [f[3] for f in filas[1:]]
+    listado = [i.get("shipment_id") if i["origen"] == "envio" else i["claim_id"]
+               for i in client.get("/api/devoluciones", params=params).json()["items"]]
+    check(ids == listado, f"el Excel trae los MISMOS casos en el MISMO orden que la tabla ({ids})")
+    fila = dict(zip(filas[0], next(f for f in filas[1:] if f[3] == "cercano")))
+    check(isinstance(fila["Fecha de vencimiento"], datetime) and fila["Quién debe actuar"] == "Turno del comprador"
+          and fila["Plazo"].startswith("Vence en"), f"vencimiento como fecha real de Excel + plazo + responsable ({fila})")
+    cerrado = dict(zip(filas[0], next(f for f in filas[1:] if f[3] == "cerrado")))
+    check(cerrado["Fecha de vencimiento"] is None and cerrado["Plazo"] == "Cerrado: sin acción pendiente", "cerrado sin plazo")
+    filtrado = load_workbook(BytesIO(client.get("/api/devoluciones/export.xlsx",
+                             params={**params, "vencimiento": "vencido"}).content)).active
+    check([f[3] for f in filtrado.iter_rows(min_row=2, values_only=True)] == ["muy_vencido", "vencido"],
+          "el Excel respeta los filtros (Vencidos)")
 finally:
     ml_client.get, ml_client.get_opcional = old_get, old_optional
     app.dependency_overrides.clear()
