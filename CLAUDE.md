@@ -552,6 +552,10 @@ Convenciones:
   **Devolución física** (Sí/No/Todas) los oculta; **no se borran**. 🔴 Ante un estado
   desconocido o un reclamo abierto sin retorno, se MUESTRA. Prod: 213 de 899 ocultos, 0 en
   camino o entregados. Ver `docs/devoluciones.md` §5b.
+  ⭐ **2026-12-08 — Fecha de vencimiento:** `/detail` también en returns v2, la fecha se
+  guarda aunque el turno sea del comprador/mediador, abiertos re-encolados cada 6 h y orden
+  por urgencia. ⬜ Falta calibrar `DIAS_REVISION` (plazo para revisar la pieza devuelta: ML no
+  lo manda) con la fecha que Gaby ve para 2000015864246421. Ver `docs/devoluciones.md` §5c.
   Estado previo: **completa y desplegada en producción** (verificado 2026-12-04: el código de
   `routers/devoluciones.py`, `services/sync_devoluciones.py` y `services/logistica_devoluciones.py`
   es idéntico en local y en Railway). Incluye logística (En camino por defecto, sin corte fijo,

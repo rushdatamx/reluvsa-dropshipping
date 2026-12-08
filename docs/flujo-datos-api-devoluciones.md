@@ -49,7 +49,8 @@ Todo es GET por `ml_client`. `get` lanza `MLError` si la respuesta no es 200/206
 | 1 | `/post-purchase/v1/claims/{id}` | `get` | **El claim completo** → `raw_claim`. Extraídos: `status`→`estado_ml`, `claimed_quantity`→`unidades_reclamadas`, `reason_id`, `date_created`→`creado_ml`, `last_updated`→`actualizado_ml`, `order_id`/`resource_id`→`order_id`, `pack_id`, `stage`→`mediacion`, y `players[].available_actions` para la acción pendiente. |
 | 2 | `/post-purchase/v2/claims/{id}/returns` | `get_opcional` | **La devolución completa** → `raw_return`. `id`→`return_id`, `status`→`estado_devolucion`. `shipments[]` alimenta el estado logístico. Si viene 404 y ya había un `raw_return` previo, se aborta para no borrarlo. |
 | — | *(si no hay devolución y `type` ∉ {return, returns})* | — | Va a `ml_postventa_sin_devolucion` y termina ahí (no se piden los pasos 3–6). |
-| 3 | `/post-purchase/v1/claims/{id}/detail` | `get_opcional` | Se **omite** si `type=returns` (Claims 1.0 responde 401). `due_date`, `action_responsible`, `title` y `problem` sirven para la acción y la fecha límite; `description` va a `detalle`. **El detail no se guarda crudo.** |
+| 3 | `/post-purchase/v1/claims/{id}/detail` | `get_opcional` | Se **omite sólo en Claims v1** (`type=returns` sin `claim_version` ≥ 2; responde 401). Desde 2026-12-08 los returns v2 sí lo piden. `due_date` → `fecha_limite` (aunque el turno no sea del vendedor), `action_responsible` → `vencimiento_responsable`; allowlist en `raw_detail`; `description` va a `detalle`. |
+| 3b | `/shipments/{return_shipment_id}` | `get_opcional` | Una vez por caso, si el retorno fue entregado a `seller_address` y se movió desde 2026-11-12: `status_history.date_delivered` → `retorno_entregado_en`. |
 | 4 | `/post-purchase/v1/claims/reasons/{reason_id}` | `get_opcional` | `detail`/`name` → `motivo`. |
 | 5 | `/orders/{order_id}` | `get_opcional` | Sólo `order_items[]` → `productos_json` (`seller_sku`/`seller_custom_field`, título, cantidad, `stock.store_id`). **La orden no se guarda cruda.** |
 | 6 | `/post-purchase/v1/claims/{id}/status_history` (y `status-history` si da 404) | `get_opcional` | Último evento `stage=dispute, status=opened` → `mediacion_iniciada_por` (`change_by` cruzado contra `players`) y `mediacion_fecha_apertura`. |
@@ -167,7 +168,12 @@ Latencias promedio: de 40 ms (motivos) a 280 ms (detail).
   previo sigue protegido. Las regresiones están en `test_devoluciones_e2e.py` y
   `test_ml_client_solo_lectura.py`.
 
-**H2 — La fecha límite casi nunca llega.** Sólo **19 de 85** abiertos tienen
+**H2 — ✅ CORREGIDO 2026-12-08 (ver `docs/devoluciones.md` §5c). La fecha límite casi nunca llega.**
+Causas confirmadas con 11 GET autorizados: (a) `/detail` no se pedía a returns v2
+(5624797550 trae 16-dic); (b) el `due_date` se tiraba si el turno era del comprador o del
+mediador (5629418473); (c) mediaciones cerradas se quedaban "opened" (5621738121);
+(d) el plazo de revisión de la pieza devuelta **no existe en la API** (sólo la entrega del
+retorno). Texto original: Sólo **19 de 85** abiertos tienen
 `fecha_limite`; ningún cerrado la tiene. Las acciones del claim traen `due_date` vacío,
 y de los 51 abiertos de tipo `mediations`, 35 no tienen ni acción ni fecha. Por eso el
 filtro **Vencimiento** cubre pocos casos. La fecha que sí llega viene de `/detail`, que

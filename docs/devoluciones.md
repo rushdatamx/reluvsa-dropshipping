@@ -8,7 +8,7 @@
 > - `docs/albaranes-logistica-devoluciones.md`: contrato de estados logísticos y filtros.
 >
 > Última revisión: 2026-12-08 (casos "No entregado" sin reclamo, H7; "Sin devolución física"
-> oculta por default, §5b).
+> oculta por default, §5b; **Fecha de vencimiento**, §5c).
 
 ## 1. Qué es
 
@@ -104,6 +104,7 @@ GET /shipments/{id} ──► sin date_shipped o delivered ─► caché final (
 | Motivo | `motivo` |
 | Orden | `productos_json` (SKU, título, unidades, store_id) |
 | Historial | `mediacion_iniciada_por` (`reluvsa`/`cliente`/`mercado_libre`/`no_identificado`), `mediacion_fecha_apertura`, `mediacion_historial_consultado_en` |
+| Vencimiento | `vencimiento_responsable` (`reluvsa`/`comprador`/`mediador`/`no_identificado`), `raw_detail` (allowlist del `/detail`: `due_date, action_responsible, title, problem`), `retorno_entregado_en` (llegada del retorno al vendedor) |
 | Interno | `logistica_consultada_en`, `revisado`, `seguimiento_usuario`, `seguimiento_fecha` |
 | Origen | `origen` (`reclamo` por defecto / `envio`), `shipment_id`, `raw_envio` (allowlist del envío, sin direcciones) |
 
@@ -155,6 +156,33 @@ sola de grupo), en camino, entregado, incidencia del retorno de un reclamo, `pen
 y `delayed` de un no entregado, y **un reclamo abierto sin retorno todavía**.
 Simulado contra los 899 casos de prod: 213 ocultos y 0 en camino, entregados o en preparación.
 
+## 5c. Fecha de vencimiento (2026-12-08)
+
+Pedido de Gaby: casi ningún caso tenía fecha (16 de 899) y la tabla debía ir de lo más
+urgente a lo que le faltan más días. Diagnóstico con 11 GET autorizados por Mario:
+
+- **Plazo de respuesta** (`fecha_limite`, sólo reclamos abiertos): viene casi siempre de
+  `/detail.due_date` (las acciones del claim traen `due_date` vacío). `/detail` se pide a
+  todo reclamo **salvo Claims v1** (`type=returns` sin `claim_version` ≥ 2, responde 401).
+  La fecha se guarda **aunque el turno sea del comprador o del mediador**; el responsable
+  va en `vencimiento_responsable`. Un permiso negado en `/detail` = sin detalle.
+- **Plazo de revisión de la pieza devuelta**: ML **no lo manda en ningún campo**
+  (`/detail`, `/returns/{id}/reviews`, `/v2/.../returns`, `expected-resolutions`,
+  `status_history`). Sólo hay la entrega del envío de regreso: un GET
+  `/shipments/{id}` → `status_history.date_delivered` → `retorno_entregado_en`, una vez por
+  caso, sólo retornos movidos desde el corte (2026-11-12). El plazo es
+  `entrega + logistica_devoluciones.DIAS_REVISION`. ⬜ **`DIAS_REVISION = None` hasta
+  calibrarlo con la fecha que Gaby ve en ML** para el reclamo 5610422562 (entrega
+  2026-11-30 12:17 MX); con `None` no se muestra.
+- `_caso` expone `vencimiento` (el plazo vigente más cercano), `vencimiento_tipo`
+  (`respuesta`/`revision`) y `vencimiento_responsable` (`calcular_vencimiento`).
+- **Orden** (`clave_urgencia`, backend; el React no re-ordena salvo clic en un título):
+  vencidos (del más antiguo) → por vencer (del más cercano) → abiertos sin fecha →
+  cerrados y No entregado. El filtro **Vencimiento** usa `vencimiento`.
+- **Frescura:** todo reclamo `opened` se re-encola cada 6 h (`encolar_refresco_logistico`).
+  Antes una mediación cerrada sin webhook se quedaba "opened" para siempre (sale de las
+  dos búsquedas de `reconciliar`).
+
 ## 6. API interna (`/api/devoluciones`, `require_admin` en todo el router)
 
 | Método | Ruta | Uso |
@@ -195,7 +223,10 @@ universo. No los filtres sólo en el React.
     de retorno o un subestado que no conocemos deja el caso visible; un reclamo abierto sin
     retorno también. Esconder una devolución real es peor que mostrar una que sobra.
     Fijado en `test_devoluciones_sin_retorno.py`.
-13. **Cambios de esquema:** migración idempotente en `init_database()`, siguiendo
+13. **La fecha límite no se descarta por el responsable**, y el plazo de revisión **no se
+    inventa**: sin `DIAS_REVISION` calibrado no se muestra. Fijado en
+    `test_devoluciones_vencimiento.py`.
+14. **Cambios de esquema:** migración idempotente en `init_database()`, siguiendo
     `_migrar_columna_logistica_devoluciones` y `_migrar_columnas_mediacion`.
 
 ## 8. Pruebas (correr con `backend/.venv/bin/python`)
@@ -205,6 +236,7 @@ universo. No los filtres sólo en el React.
 | `scripts/test_devoluciones_e2e.py` | Cola, reintentos, sin devolución, cruce, filtros, marcas, evidencias, permisos, historial, **H1** |
 | `scripts/test_envios_no_entregados.py` | No entregados: subestados, privacidad, carrito, caché, corte, deduplicación, cola de reclamos, filtros Tipo/Entregado al vendedor, marcas |
 | `scripts/test_devoluciones_sin_retorno.py` | Sin devolución física: clasificador por grupo, "ante la duda se muestra", selector `si`/`no`/`todas`, contador de ocultos, nada se borra |
+| `scripts/test_devoluciones_vencimiento.py` | Fecha de vencimiento: `/detail` en returns v2 y no en v1, responsable, permiso negado, entrega del retorno (un GET, corte), re-encolado de abiertos, orden por urgencia, filtro |
 | `scripts/test_logistica_devoluciones.py` | Normalización, privacidad, migración, refresco, filtros logísticos |
 | `scripts/test_ml_client_solo_lectura.py` | Allowlist, refresh, **401 de permiso sin refresh**, log sin secretos |
 | `scripts/test_sync_ml_e2e.py`, `test_sync_automatica.py`, `test_poda_notificaciones.py` | La cola compartida y el cliente |

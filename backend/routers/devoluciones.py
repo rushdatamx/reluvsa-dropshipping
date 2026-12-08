@@ -14,7 +14,8 @@ from database import UPLOADS_DIR, get_db
 from models import UserInfo
 from routers.auth import require_admin
 from services.envios_no_entregados import normalizar_envio_no_entregado, traducir_motivo
-from services.logistica_devoluciones import clasificar_devolucion_fisica, normalizar_devolucion
+from services.logistica_devoluciones import (calcular_vencimiento, clasificar_devolucion_fisica,
+                                             clave_urgencia, normalizar_devolucion)
 
 router = APIRouter(prefix="/api/devoluciones", tags=["devoluciones"], dependencies=[Depends(require_admin)])
 EVIDENCE_DIR = UPLOADS_DIR / "devoluciones"
@@ -69,6 +70,9 @@ def _caso(conn, cuenta, claim_id):
     item["albaran"] = ", ".join(dict.fromkeys(v["albaran"] for v in ventas if v["albaran"])) or None
     item["fecha_albaran"] = next((v["fecha_albaran"] for v in ventas if v["fecha_albaran"]), None)
     raw_envio = item.pop("raw_envio", None)
+    item.pop("raw_detail", None)
+    item.update(calcular_vencimiento(item.get("origen"), item.get("estado_ml"), item.get("fecha_limite"),
+                                     item.get("vencimiento_responsable"), item.get("retorno_entregado_en")))
     if es_envio:
         # Sin reclamo no hay mediación ni plazo de respuesta.
         item["mediacion"] = False
@@ -127,13 +131,11 @@ def listar(cuenta: Optional[str] = None, almacen: Optional[str] = None,
             if item.get("origen") == "envio":
                 return False  # sin reclamo no hay plazo de respuesta que vigilar
             try:
-                limite = datetime.fromisoformat((item["fecha_limite"] or "").replace("Z", "+00:00"))
+                limite = datetime.fromisoformat((item["vencimiento"] or "").replace("Z", "+00:00"))
                 if limite.tzinfo is None:
                     limite = limite.replace(tzinfo=timezone.utc)
             except (ValueError, TypeError):
                 return vencimiento == "sin_fecha"
-            if item["estado_ml"] != "opened":
-                return False
             segundos = (limite - now).total_seconds()
             return segundos <= 0 if vencimiento == "vencido" else (
                 vencimiento != "sin_fecha" and 0 < segundos <= int(vencimiento) * 3600)
@@ -144,7 +146,10 @@ def listar(cuenta: Optional[str] = None, almacen: Optional[str] = None,
                               if devolucion_fisica == "si" else 0)
     if devolucion_fisica != "todas":
         items = [i for i in items if i["devolucion_fisica"] == (devolucion_fisica == "si")]
-    items.sort(key=lambda i: (not bool(i["fecha_limite"]), i["fecha_limite"] or "9999", i["claim_id"]))
+    # Del más urgente (vencidos) al que le faltan más días; luego abiertos sin fecha;
+    # al final cerrados y No entregado (no tienen plazo).
+    ahora = datetime.now(timezone.utc)
+    items.sort(key=lambda i: clave_urgencia(i, ahora))
     return {"total": len(items), "almacenes": almacenes, "ocultos_sin_devolucion": ocultos_sin_devolucion, "sin_revisar": sum(not i["revisado"] for i in items),
             "sin_mediacion": sum(not i["mediacion"] for i in items),
             "logistica_consultada_en": min((i["logistica_consultada_en"] for i in items), default=None)

@@ -27,9 +27,21 @@ def _fecha_utc(value):
         return None
 
 
+# Quién debe actuar antes de la fecha límite (detail.action_responsible de ML).
+RESPONSABLES = {"seller": "reluvsa", "respondent": "reluvsa", "buyer": "comprador",
+                "complainant": "comprador", "mediator": "mediador"}
+
+
 def _accion_vendedor(claim, detail):
+    """(acción del vendedor, fecha límite UTC, responsable) de un reclamo abierto.
+
+    🔴 La fecha se guarda AUNQUE el turno no sea del vendedor (2026-12-08): ML manda
+    `detail.due_date` también cuando responde el comprador o el mediador, y antes se
+    tiraba (reclamo 5629418473: 16-dic, turno del comprador). El responsable dice de
+    quién es el plazo. Las acciones del claim casi nunca traen due_date."""
     if claim.get("status") != "opened":
-        return None, None
+        return None, None, None
+    accion = fecha = None
     for player in claim.get("players") or []:
         if player.get("role") != "respondent" or player.get("type") != "seller":
             continue
@@ -38,10 +50,83 @@ def _accion_vendedor(claim, detail):
             actions = player.get("available_actions") or []
         if actions:
             action = min(actions, key=lambda a: _fecha_utc(a.get("due_date")) or "9999")
-            return action.get("action"), _fecha_utc(action.get("due_date") or detail.get("due_date"))
-    if detail.get("action_responsible") in ("seller", "respondent"):
-        return detail.get("title") or "Acción del vendedor", _fecha_utc(detail.get("due_date"))
-    return None, None
+            accion, fecha = action.get("action"), _fecha_utc(action.get("due_date"))
+            break
+    responsable_ml = detail.get("action_responsible")
+    responsable = RESPONSABLES.get(responsable_ml) if responsable_ml else None
+    if fecha:
+        # La acción del vendedor trae su propio plazo: es de RELUVSA.
+        return accion, fecha, "reluvsa"
+    fecha = _fecha_utc(detail.get("due_date"))
+    if not accion and responsable == "reluvsa":
+        accion = detail.get("title") or "Acción del vendedor"
+    if fecha and not responsable:
+        responsable = "reluvsa" if accion else "no_identificado"
+    return accion, fecha, responsable if fecha else None
+
+
+def _es_claims_v1(claim):
+    """Claims 1.0 (type=returns sin versión 2) no ofrece /detail: responde 401.
+    Los returns v2 sí lo ofrecen y ahí viene la fecha límite (reclamo 5624797550)."""
+    if claim.get("type") != "returns":
+        return False
+    try:
+        return float(claim.get("claim_version") or 1) < 2
+    except (TypeError, ValueError):
+        return True
+
+
+def _traer_detail(path, claim, cuenta):
+    if _es_claims_v1(claim):
+        return {}
+    try:
+        return ml_client.get_opcional(path + "/detail", cuenta_ml=cuenta) or {}
+    except ml_client.MLRecursoNoAutorizado:
+        # Permiso negado (401 sin refresh, regla H1): sin detalle, no se reintenta.
+        return {}
+
+
+def _recortar_detail(detail):
+    """Allowlist del /detail para auditar de dónde salió la fecha. `title` y `problem`
+    son textos fijos que redacta ML (p. ej. "Devolución en revisión"; verificado con GET
+    reales 2026-12-08); se excluye `description` y cualquier dato del comprador."""
+    return {k: detail.get(k) for k in ("due_date", "action_responsible", "title", "problem")
+            if detail.get(k) is not None} if isinstance(detail, dict) else {}
+
+
+def _envio_retorno_entregado(returned):
+    """Id del envío de regreso entregado en la dirección del vendedor, o None."""
+    for envio in normalizar_devolucion(returned)["envios"]:
+        if envio["estado_logistico"] == "entregado" and envio["destino"] == "seller_address" and envio["id"]:
+            return envio["id"]
+    return None
+
+
+def _fecha_retorno_entregado(cuenta, claim_id, returned):
+    """Fecha en que la pieza devuelta llegó al vendedor (base del plazo de revisión).
+
+    ML no manda el plazo de revisión en ningún campo (11 GET de diagnóstico,
+    2026-12-08); sólo la entrega del envío de regreso. Un GET por caso, sólo para
+    retornos movidos desde el corte operativo, y nunca se repite si ya se guardó.
+    Es dato secundario: su fallo no cuesta el reclamo (salvo errores de la cuenta)."""
+    ship_id = _envio_retorno_entregado(returned) if returned else None
+    movido = _fecha_utc((returned or {}).get("last_updated"))
+    if not ship_id or not movido or movido < envios_no_entregados.CORTE.isoformat():
+        return None
+    with get_db() as conn:
+        previo = conn.execute("SELECT retorno_entregado_en FROM ml_devoluciones WHERE cuenta_ml=? AND claim_id=?",
+                              (cuenta, str(claim_id))).fetchone()
+    if previo and previo["retorno_entregado_en"]:
+        return previo["retorno_entregado_en"]
+    try:
+        ship = ml_client.get_opcional(f"/shipments/{ship_id}", cuenta_ml=cuenta) or {}
+    except (ml_client.MLTokenInvalido, ml_client.MLNoConectado,
+            ml_client.MLNoConfigurado, ml_client.MLEscrituraProhibida):
+        raise
+    except ml_client.MLError:
+        return None
+    historial = ship.get("status_history") if isinstance(ship, dict) else None
+    return _fecha_utc((historial or {}).get("date_delivered")) if isinstance(historial, dict) else None
 
 
 def _hay_mediacion(claim):
@@ -134,12 +219,12 @@ def procesar_reclamo(cuenta, claim_id):
         return False
     # Claims 1.0 usa el tipo "returns" y no ofrece el endpoint /detail; sus
     # acciones/vencimientos, cuando existen, ya vienen en el claim.
-    detail = (ml_client.get_opcional(path + "/detail", cuenta_ml=cuenta) or {}
-              if tipo != "returns" else {})
+    detail = _traer_detail(path, claim, cuenta)
     reason_id = claim.get("reason_id")
     reason = (ml_client.get_opcional(f"/post-purchase/v1/claims/reasons/{reason_id}", cuenta_ml=cuenta)
               if reason_id else None) or {}
-    action, deadline = _accion_vendedor(claim, detail)
+    action, deadline, responsable = _accion_vendedor(claim, detail)
+    retorno_entregado_en = _fecha_retorno_entregado(cuenta, claim_id, returned)
     order_id = claim.get("order_id") or (claim.get("resource_id") if claim.get("resource") == "order" else None)
     pack_id = claim.get("pack_id")
     order = ml_client.get_opcional(f"/orders/{order_id}", cuenta_ml=cuenta) if order_id else None
@@ -157,8 +242,9 @@ def procesar_reclamo(cuenta, claim_id):
             (cuenta_ml, claim_id, order_id, pack_id, return_id, estado_ml, estado_devolucion,
              accion_pendiente, fecha_limite, unidades_reclamadas, motivo, reason_id, detalle,
              creado_ml, actualizado_ml, raw_claim, raw_return, productos_json, mediacion,
-             mediacion_iniciada_por, mediacion_fecha_apertura, mediacion_historial_consultado_en, logistica_consultada_en)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+             mediacion_iniciada_por, mediacion_fecha_apertura, mediacion_historial_consultado_en, logistica_consultada_en,
+             vencimiento_responsable, raw_detail, retorno_entregado_en)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(cuenta_ml,claim_id) DO UPDATE SET
              order_id=excluded.order_id, pack_id=excluded.pack_id, return_id=excluded.return_id,
              estado_ml=excluded.estado_ml, estado_devolucion=excluded.estado_devolucion,
@@ -169,6 +255,9 @@ def procesar_reclamo(cuenta, claim_id):
              raw_return=excluded.raw_return, productos_json=excluded.productos_json,
              logistica_consultada_en=excluded.logistica_consultada_en,
              mediacion=excluded.mediacion,
+             vencimiento_responsable=excluded.vencimiento_responsable,
+             raw_detail=excluded.raw_detail,
+             retorno_entregado_en=COALESCE(excluded.retorno_entregado_en, ml_devoluciones.retorno_entregado_en),
              mediacion_iniciada_por=ml_devoluciones.mediacion_iniciada_por""",
             (cuenta, str(claim_id), str(order_id) if order_id else None,
              str(pack_id) if pack_id else None, str(returned.get("id")) if returned and returned.get("id") else None,
@@ -178,7 +267,9 @@ def procesar_reclamo(cuenta, claim_id):
              claim.get("last_updated") or now, json.dumps(claim, ensure_ascii=False),
              json.dumps(returned, ensure_ascii=False) if returned else None,
              json.dumps(productos, ensure_ascii=False), int(_hay_mediacion(claim)),
-             None, None, None, now))
+             None, None, None, now, responsable,
+             json.dumps(_recortar_detail(detail), ensure_ascii=False) if detail else None,
+             retorno_entregado_en))
     actualizar_historial(cuenta, str(claim_id), claim)
     return True
 
@@ -303,13 +394,16 @@ def encolar_refresco_logistico(cuenta):
         # 🔴 Sólo reclamos: un caso origen='envio' encolaría /claims/envio-…, que
         # CLAIM_RE nunca procesa, y el aviso quedaría atorado para siempre. Esos casos
         # se refrescan en services/envios_no_entregados.py.
-        rows = conn.execute("""SELECT claim_id, raw_return, logistica_consultada_en
+        rows = conn.execute("""SELECT claim_id, raw_return, logistica_consultada_en, estado_ml
             FROM ml_devoluciones WHERE cuenta_ml=? AND origen='reclamo'""", (cuenta,)).fetchall()
         for row in rows:
             last = _fecha_utc(row["logistica_consultada_en"])
             estado = normalizar_devolucion(row["raw_return"])["estado_logistico"]
-            if last and (estado not in ("preparacion", "en_camino", "incidencia") or
-                         now - datetime.fromisoformat(last) < timedelta(hours=6)):
+            # 🔴 Todo reclamo ABIERTO se refresca cada 6 h (2026-12-08): una mediación que
+            # ML cierra sale de las dos búsquedas de reconciliar y, sin webhook, se
+            # quedaba "opened" para siempre (5621738121). También mueve la fecha límite.
+            activo = estado in ("preparacion", "en_camino", "incidencia") or row["estado_ml"] == "opened"
+            if last and (not activo or now - datetime.fromisoformat(last) < timedelta(hours=6)):
                 continue
             resource = f"/post-purchase/v1/claims/{row['claim_id']}"
             pending = conn.execute("""SELECT 1 FROM ml_notificaciones WHERE cuenta_ml=?

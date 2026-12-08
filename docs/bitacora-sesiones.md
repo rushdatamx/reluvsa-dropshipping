@@ -3536,3 +3536,34 @@ arreglo).
 
 **Decisión de Mario:** sólo hacia adelante; **no** se recupera el pasado. Las faltantes
 entrarán solas si ML vuelve a actualizarlas (la incremental filtra por `date_last_updated`).
+
+## 2026-12-08 — Devoluciones: Fecha de vencimiento
+
+**Pedido de Gaby:** muchos casos sin fecha límite que en ML sí la tienen (ejemplo: carrito
+2000015864246421, reclamo 5610422562) y la tabla de lo más urgente a lo que le faltan más días.
+
+**Diagnóstico** (BD prod sólo lectura + 11 GET autorizados por Mario): sólo 16 de 899 casos
+tenían fecha. 721 cerrados y 92 No entregado no tienen plazo por naturaleza; el problema
+eran 70 reclamos abiertos:
+- `/detail` no se pedía a `type=returns` — la suposición sólo vale para Claims v1 (2022);
+  los v2 dan `due_date` (5624797550: 16-dic, "Devolución en revisión").
+- `_accion_vendedor` tiraba el `due_date` si `action_responsible` no era el vendedor
+  (5629418473: 16-dic, turno del comprador).
+- Mediaciones que ML cerró seguían "opened" (5621738121): salen de las dos búsquedas de
+  `reconciliar` y el refresco de 6 h sólo tocaba retornos en movimiento.
+- El ejemplo de Gaby es un reclamo **cerrado** con retorno entregado: la fecha que ve es
+  el **plazo para revisar la pieza**, que ML **no manda en ningún campo** (probados
+  `/detail`, `/returns/{id}/reviews`, `/v2/.../returns`, `expected-resolutions`,
+  `status_history`, `/returns/{id}` v1 = 404). Sólo existe la entrega del retorno
+  (2026-11-30 12:17 MX).
+
+**Cambios:** `/detail` salvo Claims v1; fecha con responsable; abiertos re-encolados cada
+6 h; `retorno_entregado_en` (un GET por caso, desde el corte); `vencimiento` calculado,
+orden por urgencia en backend, columna "Fecha de vencimiento" con quién debe actuar.
+Suite nueva `test_devoluciones_vencimiento.py` (25 verificaciones; falla con el código
+anterior). Sólo hacia adelante: los 70 abiertos se corrigen solos en ≤6 h por el
+re-encolado.
+
+⬜ **Pendiente:** `DIAS_REVISION` (días para revisar la pieza) se calibra con la fecha exacta
+que Gaby ve en ML para 2000015864246421. Mientras sea `None`, el plazo de revisión no se
+muestra.

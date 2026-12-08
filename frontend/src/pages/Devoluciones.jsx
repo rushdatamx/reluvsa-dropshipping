@@ -12,11 +12,14 @@ const subestados = { returned: 'Devuelto al remitente', returning_to_sender: 'En
 const estadoDevolucion = (item) => esEnvio(item) ? (subestados[item.estado_devolucion] || item.estado_devolucion) : item.estado_devolucion;
 
 const fecha = (value) => value ? new Date(value).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Monterrey' }) : 'Sin fecha';
+// Fecha de vencimiento = el plazo vigente más cercano que calcula el backend
+// (respuesta del reclamo abierto o revisión de la pieza devuelta).
 const plazo = (item, ahora) => {
-  if (esEnvio(item)) return { tipo: 'no_aplica', texto: 'Sin plazo: no hay reclamo', color: 'text-gray-500' };
-  const limite = Date.parse(item.fecha_limite);
-  if (!Number.isFinite(limite)) return { tipo: 'sin_fecha', texto: 'Sin fecha informada por ML', color: 'text-gray-500' };
-  if (item.estado_ml !== 'opened') return { tipo: 'cerrado', texto: 'Caso cerrado', color: 'text-gray-500' };
+  if (esEnvio(item)) return { tipo: 'no_aplica', texto: 'No entregado: sin reclamo', color: 'text-gray-500' };
+  const limite = Date.parse(item.vencimiento);
+  if (!Number.isFinite(limite)) return item.estado_ml === 'opened'
+    ? { tipo: 'sin_fecha', texto: 'Abierto: ML no informó fecha', color: 'text-gray-500' }
+    : { tipo: 'cerrado', texto: 'Cerrado: sin acción pendiente', color: 'text-gray-500' };
   const restante = limite - ahora;
   const minutos = Math.max(1, Math.ceil(Math.abs(restante) / 60000));
   const duracion = minutos >= 1440 ? `${Math.floor(minutos / 1440)} d ${Math.floor((minutos % 1440) / 60)} h` : `${Math.floor(minutos / 60)} h ${minutos % 60} min`;
@@ -29,6 +32,9 @@ const plazo = (item, ahora) => {
 const SinDevolucion = ({ item }) => item.devolucion_fisica === false
   ? <span className="block text-xs text-gray-600 mt-1"><span className="inline-block rounded bg-gray-200 px-1.5 py-0.5 font-medium text-gray-700">Sin devolución física</span> {item.sin_devolucion_motivo}</span>
   : null;
+
+const responsables = { reluvsa: 'Responde RELUVSA', comprador: 'Turno del comprador', mediador: 'Turno de Mercado Libre', no_identificado: 'Responsable no informado' };
+const quienVence = (item) => item.vencimiento_tipo === 'revision' ? 'Revisar pieza devuelta' : (responsables[item.vencimiento_responsable] || null);
 
 const mostrar = (value) => value === null || value === undefined || value === '' ? 'Sin dato' : value;
 
@@ -48,7 +54,9 @@ export default function Devoluciones() {
   const [detalle, setDetalle] = useState(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  const [orden, setOrden] = useState({ campo: 'fecha_limite', direccion: 'asc' });
+  // campo null = el orden del backend: del más urgente (vencidos) al que le faltan más
+  // días, luego abiertos sin fecha y al final cerrados / No entregado.
+  const [orden, setOrden] = useState({ campo: null, direccion: 'asc' });
   // Arrastrar la tabla con el mouse para desplazarla (como scroll). Si hubo arrastre,
   // se anula el clic que soltaría el botón (no abre el detalle ni reordena).
   const tablaRef = useRef(null);
@@ -125,9 +133,13 @@ export default function Devoluciones() {
   </label>;
   const almacenes = data.almacenes || [];
   const itemsFiltrados = data.items;
-  const resumenPlazo = (item) => { const estado = plazo(item, ahora); return <span className={`block text-xs mt-1 ${estado.color}`}>{estado.texto}</span>; };
+  const resumenPlazo = (item) => { const estado = plazo(item, ahora); const quien = item.vencimiento ? quienVence(item) : null; return <>
+    <span className={`block text-xs mt-1 ${estado.color}`}>{estado.texto}</span>
+    {quien && <span className="block text-xs text-gray-600">{quien}</span>}
+  </>; };
   const itemsOrdenados = useMemo(() => {
-    const camposFecha = new Set(['fecha_limite', 'fecha_albaran']);
+    if (!orden.campo) return itemsFiltrados;
+    const camposFecha = new Set(['vencimiento', 'fecha_albaran']);
     const camposBooleanos = new Set(['mediacion', 'revisado']);
     const collator = new Intl.Collator('es-MX', { numeric: true, sensitivity: 'base' });
     const valor = (item, campo) => {
@@ -160,7 +172,7 @@ export default function Devoluciones() {
     campo,
     direccion: actual.campo === campo
       ? (actual.direccion === 'asc' ? 'desc' : 'asc')
-      : (campo === 'fecha_limite' || campo === 'fecha_albaran' ? 'desc' : 'asc'),
+      : (campo === 'fecha_albaran' ? 'desc' : 'asc'),
   }));
   const encabezado = (texto, campo) => <th key={campo} aria-sort={orden.campo === campo ? (orden.direccion === 'asc' ? 'ascending' : 'descending') : 'none'} className="p-3 whitespace-nowrap sticky top-0 z-10 bg-gray-50 border-b">
     <button type="button" title="Ordenar ascendente / descendente" onClick={() => ordenarPor(campo)} className="inline-flex items-center gap-1 font-semibold hover:text-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded">
@@ -193,13 +205,13 @@ export default function Devoluciones() {
     <div ref={tablaRef} onMouseDown={iniciarArrastre} onClickCapture={anularClicTrasArrastre}
       className={`overflow-auto max-h-[75vh] bg-white rounded-lg border select-none ${arrastrando ? 'cursor-grabbing' : 'cursor-grab'}`}>
       <table className="min-w-full text-sm"><thead className="bg-gray-50 text-left"><tr>
-        {encabezado('Tipo', 'origen')}{encabezado('Cuenta', 'cuenta_ml')}{encabezado('Venta', 'numero_venta')}{encabezado('SKU', 'sku')}{encabezado('Fecha límite', 'fecha_limite')}{encabezado('Albarán', 'albaran')}{encabezado('Fecha albarán', 'fecha_albaran')}{encabezado('Estado logístico', 'estado_logistico')}{encabezado('Reclamo', 'estado_ml')}{encabezado('Devolución', 'estado_devolucion')}{encabezado('Mediación', 'mediacion')}{encabezado('Mediación iniciada por', 'mediacion_iniciada_por')}{encabezado('Revisión', 'revisado')}
+        {encabezado('Tipo', 'origen')}{encabezado('Cuenta', 'cuenta_ml')}{encabezado('Venta', 'numero_venta')}{encabezado('SKU', 'sku')}{encabezado('Fecha de vencimiento', 'vencimiento')}{encabezado('Albarán', 'albaran')}{encabezado('Fecha albarán', 'fecha_albaran')}{encabezado('Estado logístico', 'estado_logistico')}{encabezado('Reclamo', 'estado_ml')}{encabezado('Devolución', 'estado_devolucion')}{encabezado('Mediación', 'mediacion')}{encabezado('Mediación iniciada por', 'mediacion_iniciada_por')}{encabezado('Revisión', 'revisado')}
       </tr></thead><tbody>{itemsOrdenados.map((item) => <tr key={`${item.cuenta_ml}-${item.claim_id}`} className={`border-t hover:bg-gray-50 ${arrastrando ? '' : 'cursor-pointer'}`} onClick={() => abrir(item)}>
         <td className="p-3 whitespace-nowrap"><span className={esEnvio(item) ? 'text-amber-800 font-medium' : ''}>{tipoCaso(item)}</span><SinDevolucion item={item} /></td>
         <td className="p-3">{item.cuenta_ml === 'principal' ? 'Principal' : 'Secundaria'}</td>
         <td className="p-3 font-medium">{item.numero_venta || 'Pendiente de identificar'}{item.sin_cruce && item.numero_venta ? <span className="block text-xs text-amber-700">Sin cruce local</span> : null}</td>
         <td className="p-3">{mostrar(item.sku)}</td>
-        <td className="p-3 whitespace-nowrap">{fecha(item.fecha_limite)}{resumenPlazo(item)}</td><td className="p-3">{mostrar(item.albaran)}</td>
+        <td className="p-3 whitespace-nowrap">{item.vencimiento ? fecha(item.vencimiento) : '—'}{resumenPlazo(item)}</td><td className="p-3">{mostrar(item.albaran)}</td>
         <td className="p-3">{item.fecha_albaran || 'Sin fecha'}</td><td className="p-3"><span className={item.estado_logistico === 'en_camino' ? 'text-blue-700 font-semibold' : 'font-medium'}>{logistica(item.estado_logistico)}</span>
           {(item.envios || []).filter(e => e.estado_logistico === 'entregado').map((e, idx) => <span key={idx} className="block text-xs text-gray-600">Entregado a {destino(e.destino)}</span>)}
           <span className="block text-xs text-gray-500">Consulta: {item.logistica_consultada_en ? fecha(item.logistica_consultada_en) : 'Pendiente'}</span></td>
@@ -226,7 +238,7 @@ export default function Devoluciones() {
           </> : null}
           <div><dt className="text-gray-500">Mediación iniciada por</dt><dd>{esEnvio(detalle) ? 'No aplica' : `${iniciador(detalle)} · ${fecha(detalle.mediacion_fecha_apertura)}`}</dd></div>
           <div><dt className="text-gray-500">Acción pendiente</dt><dd>{esEnvio(detalle) ? 'No aplica' : mostrar(detalle.accion_pendiente)}</dd></div>
-          <div><dt className="text-gray-500">Fecha límite</dt><dd>{fecha(detalle.fecha_limite)}{resumenPlazo(detalle)}</dd></div>
+          <div><dt className="text-gray-500">Fecha de vencimiento</dt><dd>{detalle.vencimiento ? fecha(detalle.vencimiento) : '—'}{resumenPlazo(detalle)}</dd></div>
           <div><dt className="text-gray-500">Unidades reclamadas</dt><dd>{mostrar(detalle.unidades_reclamadas)}</dd></div>
           <div><dt className="text-gray-500">{esEnvio(detalle) ? 'Motivo de cancelación' : 'Motivo'}</dt><dd>{mostrar(detalle.motivo)}</dd></div>
           <div><dt className="text-gray-500">Almacén</dt><dd>{mostrar(detalle.almacen)}</dd></div>

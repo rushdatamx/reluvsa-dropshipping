@@ -109,3 +109,68 @@ def clasificar_devolucion_fisica(origen, raw_claim, raw_return, raw_envio, estad
             return sin("Retorno vencido: el comprador no envió la pieza")
         return sin(RESOLUCIONES_SIN_RETORNO.get(resolucion, "Retorno fallido"))
     return fisica
+
+
+# ── Fecha de vencimiento (2026-12-08) ───────────────────────────────────────────
+# Dos plazos distintos, ambos de RELUVSA o visibles para ella:
+#   - respuesta: fecha límite del reclamo ABIERTO (detail.due_date / acción del
+#     vendedor), con quién debe actuar.
+#   - revision : plazo para revisar la pieza devuelta. ML NO lo manda en ningún campo
+#     (11 GET de diagnóstico); lo calcula desde la entrega del retorno al vendedor.
+# ⬜ DIAS_REVISION queda en None hasta calibrarlo con la fecha que Gaby ve en ML para
+#    el reclamo 5610422562 (retorno entregado 2026-11-30 12:17 MX). Con None, la fecha
+#    de revisión NO se muestra: inventar un plazo es peor que no mostrarlo.
+DIAS_REVISION = None
+
+
+def calcular_vencimiento(origen, estado_ml, fecha_limite, responsable, retorno_entregado_en,
+                         dias_revision=None):
+    """{"vencimiento", "vencimiento_tipo", "vencimiento_responsable"} del caso."""
+    from datetime import datetime, timedelta, timezone
+    vacio = {"vencimiento": None, "vencimiento_tipo": None, "vencimiento_responsable": None}
+    if origen == "envio":
+        return vacio  # sin reclamo no hay plazo
+    dias = DIAS_REVISION if dias_revision is None else dias_revision
+    candidatos = []
+    if estado_ml == "opened" and fecha_limite:
+        candidatos.append((fecha_limite, "respuesta", responsable or "no_identificado"))
+    if dias and retorno_entregado_en:
+        try:
+            entrega = datetime.fromisoformat(retorno_entregado_en.replace("Z", "+00:00"))
+            if entrega.tzinfo is None:
+                entrega = entrega.replace(tzinfo=timezone.utc)
+            revision = (entrega.astimezone(timezone.utc) + timedelta(days=dias)).isoformat()
+            candidatos.append((revision, "revision", "reluvsa"))
+        except (ValueError, TypeError, AttributeError):
+            pass
+    if not candidatos:
+        return vacio
+    def utc(valor):
+        dt = datetime.fromisoformat(valor.replace("Z", "+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    validos = []
+    for fecha, tipo, quien in candidatos:
+        try:
+            validos.append((utc(fecha), fecha, tipo, quien))
+        except (ValueError, TypeError, AttributeError):
+            continue
+    if not validos:
+        return vacio
+    _, fecha, tipo, quien = min(validos)
+    return {"vencimiento": fecha, "vencimiento_tipo": tipo, "vencimiento_responsable": quien}
+
+
+def clave_urgencia(item, ahora):
+    """Orden de la tabla: (0) con vencimiento, de la fecha más antigua (vencidos) a la
+    más lejana; (1) reclamos abiertos sin fecha; (2) cerrados y No entregado."""
+    from datetime import datetime, timezone
+    venc = item.get("vencimiento")
+    if venc:
+        try:
+            dt = datetime.fromisoformat(venc.replace("Z", "+00:00"))
+            dt = dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+            return (0, dt.timestamp(), item.get("claim_id") or "")
+        except (ValueError, TypeError):
+            pass
+    abierto = item.get("origen") != "envio" and item.get("estado_ml") == "opened"
+    return (1 if abierto else 2, 0, item.get("claim_id") or "")

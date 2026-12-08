@@ -629,6 +629,7 @@ def init_database():
         _migrar_columnas_mediacion(cursor)
         _migrar_columna_logistica_devoluciones(cursor)
         _migrar_columnas_envio_no_entregado(cursor)
+        _migrar_columnas_vencimiento_devoluciones(cursor)
         _migrar_columna_pack_id(cursor)
         _migrar_columna_total_neto(cursor)
         _migrar_columnas_fuente_neto(cursor)
@@ -909,6 +910,16 @@ def _migrar_columnas_envio_no_entregado(cursor):
 def _migrar_columnas_mediacion(cursor):
     cols = {r[1] for r in cursor.execute("PRAGMA table_info(ml_devoluciones)")}
     for nombre in ("mediacion_iniciada_por", "mediacion_fecha_apertura", "mediacion_historial_consultado_en"):
+        if nombre not in cols:
+            cursor.execute(f"ALTER TABLE ml_devoluciones ADD COLUMN {nombre} TEXT")
+
+
+def _migrar_columnas_vencimiento_devoluciones(cursor):
+    """Plazo de Devoluciones (2026-12-08): quién debe actuar en la fecha límite, el
+    /detail recortado (para auditar de dónde salió la fecha) y la fecha en que el
+    retorno llegó al vendedor (base del plazo de revisión de la pieza)."""
+    cols = {r[1] for r in cursor.execute("PRAGMA table_info(ml_devoluciones)")}
+    for nombre in ("vencimiento_responsable", "raw_detail", "retorno_entregado_en"):
         if nombre not in cols:
             cursor.execute(f"ALTER TABLE ml_devoluciones ADD COLUMN {nombre} TEXT")
 
