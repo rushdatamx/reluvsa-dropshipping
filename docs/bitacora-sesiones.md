@@ -3435,3 +3435,30 @@ porque se cancelaron en tránsito, no aparecían en Devoluciones.
   (`returned_to_warehouse`, `returning_to_warehouse`, `return_failed`, `pending_recovery`)
   y el motivo "Mediations cancel the order" llegaba en inglés: ambos se agregaron al mapeo,
   que se aplica al servir, así que también corrigen los casos ya guardados.
+
+## 2026-12-08 — Devoluciones: "Sin devolución física" oculta por default
+
+**Pedido (junta con quien usa la sección):** *"hay casos que aparecen en el portal como
+devoluciones pero no son devoluciones"*. No hubo folios; se diagnosticó con los datos.
+
+- **Causa:** `procesar_reclamo` guarda cualquier reclamo para el que ML devuelva un objeto de
+  retorno, aunque el retorno venza o se cancele. ML crea el trámite aunque la pieza nunca
+  regrese.
+- **Diagnóstico en prod (sólo lectura):** de 899 casos, 213 no son devolución física. Son 100
+  retornos vencidos (sobre todo `no_bpp`: el comprador perdió la protección por no enviar), 25
+  cancelados (se quedó la pieza, se arregló con el vendedor, reclamo por error, decisión de
+  cobertura), 65 reclamos de 2022 cerrados sin datos de retorno, 2 reembolsos sin retorno o
+  fallidos y 21 no entregados perdidos, dañados o robados.
+- **Decisiones de Mario:** ocultarlos por default con selector (no borrarlos); la etiqueta
+  generada sigue siendo devolución; los no entregados perdidos, dañados o robados no son
+  devolución.
+- **Implementación:** `logistica_devoluciones.clasificar_devolucion_fisica` (al servir, sin
+  columna ni migración ni red nueva), filtro `devolucion_fisica` (si/no/todas) dentro de
+  `listar`, contador `ocultos_sin_devolucion`, y en pantalla selector, aviso "N ocultos · ver"
+  y etiqueta con el motivo.
+- **Trampa encontrada por la suite e2e:** un reclamo ABIERTO puede no tener retorno todavía.
+  La primera versión lo ocultaba; ahora sólo se oculta el reclamo **cerrado** sin retorno.
+- **Verificación:** `test_devoluciones_sin_retorno.py` (47 verificaciones) y las suites
+  existentes en verde; `test_envios_no_entregados.py` pide `devolucion_fisica=todas` en sus
+  consultas "todos". Simulación sobre prod: 213 ocultos, 0 casos en camino, entregados o en
+  preparación ocultos, vista default "En camino" = 36.

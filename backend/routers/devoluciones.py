@@ -14,7 +14,7 @@ from database import UPLOADS_DIR, get_db
 from models import UserInfo
 from routers.auth import require_admin
 from services.envios_no_entregados import normalizar_envio_no_entregado, traducir_motivo
-from services.logistica_devoluciones import normalizar_devolucion
+from services.logistica_devoluciones import clasificar_devolucion_fisica, normalizar_devolucion
 
 router = APIRouter(prefix="/api/devoluciones", tags=["devoluciones"], dependencies=[Depends(require_admin)])
 EVIDENCE_DIR = UPLOADS_DIR / "devoluciones"
@@ -76,14 +76,17 @@ def _caso(conn, cuenta, claim_id):
         item.pop("raw_claim", None)
         item.pop("raw_return", None)
         item.update(normalizar_envio_no_entregado(raw_envio))
+        item.update(clasificar_devolucion_fisica("envio", None, None, raw_envio, item["estado_logistico"]))
         return item
     claim = json.loads(item.get("raw_claim") or "{}")
     stage = claim.get("stage")
     item["mediacion"] = ((stage.lower() == "dispute") if stage else any(
         (a.get("action") or "").lower() == "send_message_to_mediator"
         for p in claim.get("players") or [] for a in p.get("available_actions") or []))
-    item.pop("raw_claim", None)
-    item.update(normalizar_devolucion(item.pop("raw_return", None)))
+    raw_claim = item.pop("raw_claim", None)
+    raw_return = item.pop("raw_return", None)
+    item.update(normalizar_devolucion(raw_return))
+    item.update(clasificar_devolucion_fisica("reclamo", raw_claim, raw_return, None, item["estado_logistico"]))
     return item
 
 
@@ -100,7 +103,8 @@ def listar(cuenta: Optional[str] = None, almacen: Optional[str] = None,
            estado_logistico: Literal["en_camino", "entregado_al_vendedor", "todos", "preparacion", "entregado", "incidencia", "cancelado", "desconocido"] = "en_camino",
            fecha_desde: Optional[date] = None, fecha_hasta: Optional[date] = None,
            vencimiento: Optional[Literal["24", "48", "72", "vencido", "sin_fecha"]] = None,
-           tipo: Optional[Literal["reclamo", "no_entregado"]] = None):
+           tipo: Optional[Literal["reclamo", "no_entregado"]] = None,
+           devolucion_fisica: Literal["si", "no", "todas"] = "si"):
     if fecha_desde and fecha_hasta and fecha_desde > fecha_hasta:
         raise HTTPException(422, "La fecha inicial debe ser anterior a la final")
     with get_db() as conn:
@@ -134,8 +138,14 @@ def listar(cuenta: Optional[str] = None, almacen: Optional[str] = None,
             return segundos <= 0 if vencimiento == "vencido" else (
                 vencimiento != "sin_fecha" and 0 < segundos <= int(vencimiento) * 3600)
         items = [i for i in items if coincide_plazo(i)]
+    # Sin devolución física (retorno vencido/cancelado, paquete perdido…) se OCULTA por
+    # default, no se borra. El contador dice cuántos quedaron fuera por este filtro.
+    ocultos_sin_devolucion = (sum(not i["devolucion_fisica"] for i in items)
+                              if devolucion_fisica == "si" else 0)
+    if devolucion_fisica != "todas":
+        items = [i for i in items if i["devolucion_fisica"] == (devolucion_fisica == "si")]
     items.sort(key=lambda i: (not bool(i["fecha_limite"]), i["fecha_limite"] or "9999", i["claim_id"]))
-    return {"total": len(items), "almacenes": almacenes, "sin_revisar": sum(not i["revisado"] for i in items),
+    return {"total": len(items), "almacenes": almacenes, "ocultos_sin_devolucion": ocultos_sin_devolucion, "sin_revisar": sum(not i["revisado"] for i in items),
             "sin_mediacion": sum(not i["mediacion"] for i in items),
             "logistica_consultada_en": min((i["logistica_consultada_en"] for i in items), default=None)
                 if all(i["logistica_consultada_en"] for i in items) else None,

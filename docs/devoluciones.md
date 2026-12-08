@@ -7,7 +7,8 @@
 >   de producción y hallazgos H1–H6.
 > - `docs/albaranes-logistica-devoluciones.md`: contrato de estados logísticos y filtros.
 >
-> Última revisión: 2026-12-08 (casos "No entregado" sin reclamo, H7).
+> Última revisión: 2026-12-08 (casos "No entregado" sin reclamo, H7; "Sin devolución física"
+> oculta por default, §5b).
 
 ## 1. Qué es
 
@@ -124,11 +125,31 @@ Nada de esto se guarda; se recalcula en cada request:
   `normalizar_envio_no_entregado(raw_envio)` (más `fechas_envio`), y las ventas se buscan por
   `order_id` **y** por `pack_id = pack_id` (el envío es del carrito completo).
 
+## 5b. Sin devolución física (oculta por default, 2026-12-08)
+
+Pedido de la junta: *"hay casos que aparecen como devoluciones pero no son devoluciones"*.
+ML crea el trámite de retorno aunque la pieza nunca regrese. `_caso` agrega
+`devolucion_fisica` y `sin_devolucion_motivo` con
+`logistica_devoluciones.clasificar_devolucion_fisica` (calculado al servir; no hay columna).
+
+| No es devolución física | Señal | Prod 2026-12-08 |
+|---|---|---|
+| Retorno vencido (el comprador no envió la pieza) | `raw_return.status = expired` | 100 |
+| Retorno cancelado (se la quedó, se arregló con el vendedor, reclamo por error, ML resolvió sin retorno…) | estado logístico `cancelado`; el motivo sale de `claim.resolution.reason` | 25 |
+| Reclamo **cerrado** sin datos de retorno (los de 2022) | `raw_return` NULL y claim `closed` | 65 |
+| ML reembolsó sin pedir la pieza / retorno fallido | estado `desconocido` con status `closed`/`failed` | 2 |
+| No entregado perdido, dañado, robado, destruido, regreso fallido | `raw_envio.substatus` | 21 |
+
+Siguen siendo devolución: etiqueta generada (el comprador aún no envía; si vence, cambia
+sola de grupo), en camino, entregado, incidencia del retorno de un reclamo, `pending_recovery`
+y `delayed` de un no entregado, y **un reclamo abierto sin retorno todavía**.
+Simulado contra los 899 casos de prod: 213 ocultos y 0 en camino, entregados o en preparación.
+
 ## 6. API interna (`/api/devoluciones`, `require_admin` en todo el router)
 
 | Método | Ruta | Uso |
 |---|---|---|
-| GET | `/api/devoluciones` | Lista. Filtros: `cuenta`, `almacen`, `mediacion`, `revisado`, `estado_logistico` (default `en_camino`; también `entregado_al_vendedor`, `todos`, `preparacion`, `entregado`, `incidencia`, `cancelado`, `desconocido`), `fecha_desde`/`fecha_hasta` (de solicitud, inclusivas; en No entregado = fecha de no-entrega), `tipo` (`reclamo`/`no_entregado`), `vencimiento` (`24`/`48`/`72`/`vencido`/`sin_fecha`). Devuelve `total`, `almacenes`, `sin_revisar`, `sin_mediacion`, `logistica_consultada_en` e `items` |
+| GET | `/api/devoluciones` | Lista. Filtros: `cuenta`, `almacen`, `mediacion`, `revisado`, `estado_logistico` (default `en_camino`; también `entregado_al_vendedor`, `todos`, `preparacion`, `entregado`, `incidencia`, `cancelado`, `desconocido`), `fecha_desde`/`fecha_hasta` (de solicitud, inclusivas; en No entregado = fecha de no-entrega), `tipo` (`reclamo`/`no_entregado`), `vencimiento` (`24`/`48`/`72`/`vencido`/`sin_fecha`), `devolucion_fisica` (`si` default / `no` / `todas`, §5b). Devuelve `total`, `ocultos_sin_devolucion` (los que pasan los demás filtros pero quedan fuera por `devolucion_fisica=si`), `almacenes`, `sin_revisar`, `sin_mediacion`, `logistica_consultada_en` e `items` |
 | GET | `/api/devoluciones/{cuenta}/{claim_id}` | Detalle más la lista de evidencias |
 | PATCH | `/api/devoluciones/{cuenta}/{claim_id}` | Sólo `{"revisado": bool}`; cualquier otro campo → 422 |
 | POST | `/api/devoluciones/{cuenta}/{claim_id}/evidencias` | JPG/PNG/PDF validados por firma; máx. 10 MB y 10 por caso (también hay trigger en BD) |
@@ -160,7 +181,11 @@ universo. No los filtres sólo en el React.
     `reprocesar_existentes` filtran `origen='reclamo'`; sin eso encolarían
     `/claims/envio-…`, que `CLAIM_RE` nunca procesa, y el aviso quedaría atorado.
 11. **No entregado: la señal es el envío** y sin `date_shipped` no es devolución.
-12. **Cambios de esquema:** migración idempotente en `init_database()`, siguiendo
+12. **Sin devolución física se OCULTA, no se borra, y ante la duda se MUESTRA.** Un status
+    de retorno o un subestado que no conocemos deja el caso visible; un reclamo abierto sin
+    retorno también. Esconder una devolución real es peor que mostrar una que sobra.
+    Fijado en `test_devoluciones_sin_retorno.py`.
+13. **Cambios de esquema:** migración idempotente en `init_database()`, siguiendo
     `_migrar_columna_logistica_devoluciones` y `_migrar_columnas_mediacion`.
 
 ## 8. Pruebas (correr con `backend/.venv/bin/python`)
@@ -169,6 +194,7 @@ universo. No los filtres sólo en el React.
 |---|---|
 | `scripts/test_devoluciones_e2e.py` | Cola, reintentos, sin devolución, cruce, filtros, marcas, evidencias, permisos, historial, **H1** |
 | `scripts/test_envios_no_entregados.py` | No entregados: subestados, privacidad, carrito, caché, corte, deduplicación, cola de reclamos, filtros Tipo/Entregado al vendedor, marcas |
+| `scripts/test_devoluciones_sin_retorno.py` | Sin devolución física: clasificador por grupo, "ante la duda se muestra", selector `si`/`no`/`todas`, contador de ocultos, nada se borra |
 | `scripts/test_logistica_devoluciones.py` | Normalización, privacidad, migración, refresco, filtros logísticos |
 | `scripts/test_ml_client_solo_lectura.py` | Allowlist, refresh, **401 de permiso sin refresh**, log sin secretos |
 | `scripts/test_sync_ml_e2e.py`, `test_sync_automatica.py`, `test_poda_notificaciones.py` | La cola compartida y el cliente |

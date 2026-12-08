@@ -543,6 +543,12 @@ Convenciones:
   con `origen='envio'` (columna/filtro **Tipo**). Corte `date_not_delivered >= 2026-11-12`;
   incluye FULL. 🔴 La cola de reclamos filtra `origen='reclamo'`, y un error de la cuenta
   corta el lote (si no, cada envío repetiría el refresh del token). Ver `docs/devoluciones.md` §3b.
+  ⭐ **2026-12-08 — "Sin devolución física" oculta por default:** la junta reportó casos que
+  "no son devoluciones" (retorno vencido o cancelado, reclamo cerrado sin retorno, paquete
+  perdido). Se clasifican al servir (`clasificar_devolucion_fisica`) y el selector
+  **Devolución física** (Sí/No/Todas) los oculta; **no se borran**. 🔴 Ante un estado
+  desconocido o un reclamo abierto sin retorno, se MUESTRA. Prod: 213 de 899 ocultos, 0 en
+  camino o entregados. Ver `docs/devoluciones.md` §5b.
   Estado previo: **completa y desplegada en producción** (verificado 2026-12-04: el código de
   `routers/devoluciones.py`, `services/sync_devoluciones.py` y `services/logistica_devoluciones.py`
   es idéntico en local y en Railway). Incluye logística (En camino por defecto, sin corte fijo,

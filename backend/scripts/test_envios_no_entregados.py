@@ -191,15 +191,15 @@ try:
     # --- 6. API ---------------------------------------------------------------------
     app.dependency_overrides[require_admin] = lambda: UserInfo(user_id=1, email="admin@test.mx", rol="admin", proveedor_id=None)
     client = TestClient(app)
-    todos = client.get("/api/devoluciones", params={"estado_logistico": "todos"}).json()
+    todos = client.get("/api/devoluciones", params={"estado_logistico": "todos", "devolucion_fisica": "todas"}).json()
     check(todos["total"] == 5, todos["total"])
-    no_ent = client.get("/api/devoluciones", params={"estado_logistico": "todos", "tipo": "no_entregado"}).json()
+    no_ent = client.get("/api/devoluciones", params={"estado_logistico": "todos", "devolucion_fisica": "todas", "tipo": "no_entregado"}).json()
     check(no_ent["total"] == 4 and all(i["origen"] == "envio" for i in no_ent["items"]), no_ent["total"])
-    check(client.get("/api/devoluciones", params={"estado_logistico": "todos", "tipo": "reclamo"}).json()["total"] == 1, "tipo reclamo")
+    check(client.get("/api/devoluciones", params={"estado_logistico": "todos", "devolucion_fisica": "todas", "tipo": "reclamo"}).json()["total"] == 1, "tipo reclamo")
     al_vendedor = client.get("/api/devoluciones", params={"estado_logistico": "entregado_al_vendedor"}).json()
     check([i["claim_id"] for i in al_vendedor["items"]] == ["envio-1001"], "FULL no es 'Entregado al vendedor'")
     check({i["claim_id"] for i in client.get("/api/devoluciones").json()["items"]} == {"envio-1002"}, "default En camino")
-    check(client.get("/api/devoluciones", params={"estado_logistico": "todos", "vencimiento": "sin_fecha"}).json()["total"] == 1,
+    check(client.get("/api/devoluciones", params={"estado_logistico": "todos", "devolucion_fisica": "todas", "vencimiento": "sin_fecha"}).json()["total"] == 1,
           "los no entregados no tienen plazo")
     pack = client.get("/api/devoluciones/principal/envio-1002").json()
     check(pack["sku"] == "SKU-2A, SKU-2B" and pack["almacen"] == "CAUPLAS" and pack["numero_venta"] == "P2", pack)
