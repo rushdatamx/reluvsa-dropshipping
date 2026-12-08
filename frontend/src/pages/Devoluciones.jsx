@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import PageHeader from '../components/PageHeader';
 import { actualizarDevolucion, descargarEvidenciaDevolucion, detalleDevolucion, listarDevoluciones, subirEvidenciaDevolucion } from '../services/api';
 
@@ -49,6 +49,35 @@ export default function Devoluciones() {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [orden, setOrden] = useState({ campo: 'fecha_limite', direccion: 'asc' });
+  // Arrastrar la tabla con el mouse para desplazarla (como scroll). Si hubo arrastre,
+  // se anula el clic que soltaría el botón (no abre el detalle ni reordena).
+  const tablaRef = useRef(null);
+  const arrastre = useRef(null);
+  const [arrastrando, setArrastrando] = useState(false);
+  const iniciarArrastre = (e) => {
+    if (e.button !== 0 || !tablaRef.current) return;
+    e.preventDefault();
+    arrastre.current = { x: e.clientX, y: e.clientY, left: tablaRef.current.scrollLeft, top: tablaRef.current.scrollTop, movido: false };
+    const mover = (ev) => {
+      const a = arrastre.current;
+      if (!a) return;
+      const dx = ev.clientX - a.x;
+      const dy = ev.clientY - a.y;
+      if (!a.movido && Math.abs(dx) + Math.abs(dy) > 5) { a.movido = true; setArrastrando(true); }
+      if (a.movido) { tablaRef.current.scrollLeft = a.left - dx; tablaRef.current.scrollTop = a.top - dy; }
+    };
+    const soltar = () => {
+      window.removeEventListener('mousemove', mover);
+      window.removeEventListener('mouseup', soltar);
+      setArrastrando(false);
+      setTimeout(() => { arrastre.current = null; }, 0);
+    };
+    window.addEventListener('mousemove', mover);
+    window.addEventListener('mouseup', soltar);
+  };
+  const anularClicTrasArrastre = (e) => {
+    if (arrastre.current?.movido) { e.stopPropagation(); e.preventDefault(); }
+  };
 
   const cargar = useCallback(async () => {
     try {
@@ -99,7 +128,6 @@ export default function Devoluciones() {
   const resumenPlazo = (item) => { const estado = plazo(item, ahora); return <span className={`block text-xs mt-1 ${estado.color}`}>{estado.texto}</span>; };
   const itemsOrdenados = useMemo(() => {
     const camposFecha = new Set(['fecha_limite', 'fecha_albaran']);
-    const camposNumero = new Set(['unidades_reclamadas']);
     const camposBooleanos = new Set(['mediacion', 'revisado']);
     const collator = new Intl.Collator('es-MX', { numeric: true, sensitivity: 'base' });
     const valor = (item, campo) => {
@@ -119,8 +147,6 @@ export default function Devoluciones() {
       let comparacion;
       if (camposFecha.has(orden.campo)) {
         comparacion = (Date.parse(av) || 0) - (Date.parse(bv) || 0);
-      } else if (camposNumero.has(orden.campo)) {
-        comparacion = Number(av) - Number(bv);
       } else if (camposBooleanos.has(orden.campo)) {
         comparacion = Number(Boolean(av)) - Number(Boolean(bv));
       } else {
@@ -134,10 +160,10 @@ export default function Devoluciones() {
     campo,
     direccion: actual.campo === campo
       ? (actual.direccion === 'asc' ? 'desc' : 'asc')
-      : (campo === 'fecha_limite' || campo === 'fecha_albaran' || campo === 'unidades_reclamadas' ? 'desc' : 'asc'),
+      : (campo === 'fecha_limite' || campo === 'fecha_albaran' ? 'desc' : 'asc'),
   }));
-  const encabezado = (texto, campo) => <th key={campo} aria-sort={orden.campo === campo ? (orden.direccion === 'asc' ? 'ascending' : 'descending') : 'none'} className="p-3 whitespace-nowrap">
-    <button type="button" onClick={() => ordenarPor(campo)} className="inline-flex items-center gap-1 font-semibold hover:text-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded">
+  const encabezado = (texto, campo) => <th key={campo} aria-sort={orden.campo === campo ? (orden.direccion === 'asc' ? 'ascending' : 'descending') : 'none'} className="p-3 whitespace-nowrap sticky top-0 z-10 bg-gray-50 border-b">
+    <button type="button" title="Ordenar ascendente / descendente" onClick={() => ordenarPor(campo)} className="inline-flex items-center gap-1 font-semibold hover:text-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded">
       {texto}<span aria-hidden="true" className="text-xs text-gray-500">{orden.campo === campo ? (orden.direccion === 'asc' ? '↑' : '↓') : '↕'}</span>
     </button>
   </th>;
@@ -163,15 +189,16 @@ export default function Devoluciones() {
     <p className="text-xs text-gray-500 mb-3">Plazo para responder informado por ML · Horario de Monterrey · Última consulta logística del conjunto: {data.logistica_consultada_en ? fecha(data.logistica_consultada_en) : 'Pendiente de consulta en uno o más casos'}. Refresco cada seis horas; cada caso muestra la fecha de sus datos.</p>
     <div className="flex gap-4 text-sm mb-4"><strong>{data.total} casos</strong><span>{data.sin_revisar} sin revisar</span><span>{data.sin_mediacion} sin mediación</span>
       {data.ocultos_sin_devolucion > 0 && <button type="button" className="text-gray-500 underline hover:text-blue-700" onClick={() => setFiltros({ ...filtros, devolucion_fisica: 'todas' })}>{data.ocultos_sin_devolucion} sin devolución física ocultos · ver</button>}</div>
-    <div className="overflow-x-auto bg-white rounded-lg border">
+    <p className="text-xs text-gray-500 mb-2">Haz clic en el título de una columna para ordenar (ascendente / descendente). Arrastra la tabla con el mouse para desplazarte.</p>
+    <div ref={tablaRef} onMouseDown={iniciarArrastre} onClickCapture={anularClicTrasArrastre}
+      className={`overflow-auto max-h-[75vh] bg-white rounded-lg border select-none ${arrastrando ? 'cursor-grabbing' : 'cursor-grab'}`}>
       <table className="min-w-full text-sm"><thead className="bg-gray-50 text-left"><tr>
-        {encabezado('Tipo', 'origen')}{encabezado('Cuenta', 'cuenta_ml')}{encabezado('Venta', 'numero_venta')}{encabezado('SKU', 'sku')}{encabezado('Almacén', 'almacen')}{encabezado('Unidades reclamadas', 'unidades_reclamadas')}{encabezado('Motivo', 'motivo')}{encabezado('Fecha límite', 'fecha_limite')}{encabezado('Albarán', 'albaran')}{encabezado('Fecha albarán', 'fecha_albaran')}{encabezado('Estado logístico', 'estado_logistico')}{encabezado('Reclamo', 'estado_ml')}{encabezado('Devolución', 'estado_devolucion')}{encabezado('Mediación', 'mediacion')}{encabezado('Mediación iniciada por', 'mediacion_iniciada_por')}{encabezado('Revisión', 'revisado')}
-      </tr></thead><tbody>{itemsOrdenados.map((item) => <tr key={`${item.cuenta_ml}-${item.claim_id}`} className="border-t hover:bg-gray-50 cursor-pointer" onClick={() => abrir(item)}>
+        {encabezado('Tipo', 'origen')}{encabezado('Cuenta', 'cuenta_ml')}{encabezado('Venta', 'numero_venta')}{encabezado('SKU', 'sku')}{encabezado('Fecha límite', 'fecha_limite')}{encabezado('Albarán', 'albaran')}{encabezado('Fecha albarán', 'fecha_albaran')}{encabezado('Estado logístico', 'estado_logistico')}{encabezado('Reclamo', 'estado_ml')}{encabezado('Devolución', 'estado_devolucion')}{encabezado('Mediación', 'mediacion')}{encabezado('Mediación iniciada por', 'mediacion_iniciada_por')}{encabezado('Revisión', 'revisado')}
+      </tr></thead><tbody>{itemsOrdenados.map((item) => <tr key={`${item.cuenta_ml}-${item.claim_id}`} className={`border-t hover:bg-gray-50 ${arrastrando ? '' : 'cursor-pointer'}`} onClick={() => abrir(item)}>
         <td className="p-3 whitespace-nowrap"><span className={esEnvio(item) ? 'text-amber-800 font-medium' : ''}>{tipoCaso(item)}</span><SinDevolucion item={item} /></td>
         <td className="p-3">{item.cuenta_ml === 'principal' ? 'Principal' : 'Secundaria'}</td>
         <td className="p-3 font-medium">{item.numero_venta || 'Pendiente de identificar'}{item.sin_cruce && item.numero_venta ? <span className="block text-xs text-amber-700">Sin cruce local</span> : null}</td>
-        <td className="p-3">{mostrar(item.sku)}</td><td className="p-3">{mostrar(item.almacen)}</td>
-        <td className="p-3">{mostrar(item.unidades_reclamadas)}</td><td className="p-3 max-w-xs truncate" title={item.motivo || ''}>{mostrar(item.motivo)}</td>
+        <td className="p-3">{mostrar(item.sku)}</td>
         <td className="p-3 whitespace-nowrap">{fecha(item.fecha_limite)}{resumenPlazo(item)}</td><td className="p-3">{mostrar(item.albaran)}</td>
         <td className="p-3">{item.fecha_albaran || 'Sin fecha'}</td><td className="p-3"><span className={item.estado_logistico === 'en_camino' ? 'text-blue-700 font-semibold' : 'font-medium'}>{logistica(item.estado_logistico)}</span>
           {(item.envios || []).filter(e => e.estado_logistico === 'entregado').map((e, idx) => <span key={idx} className="block text-xs text-gray-600">Entregado a {destino(e.destino)}</span>)}

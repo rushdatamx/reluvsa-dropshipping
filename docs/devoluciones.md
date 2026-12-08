@@ -125,6 +125,16 @@ Nada de esto se guarda; se recalcula en cada request:
   `normalizar_envio_no_entregado(raw_envio)` (más `fechas_envio`), y las ventas se buscan por
   `order_id` **y** por `pack_id = pack_id` (el envío es del carrito completo).
 
+## 5a. Tabla de la pantalla (2026-12-08)
+
+- **Almacén, Unidades reclamadas y Motivo NO van en la tabla** (pedido de la usuaria: no
+  cabía la información). Sólo se quitaron de la vista de la tabla: siguen en la API, en el
+  **panel de detalle** y el filtro **Almacén** sigue funcionando.
+- Clic en el título de cada columna = orden ascendente/descendente (en el React).
+- La tabla tiene altura propia (`max-h-[75vh]`) con encabezados fijos, y se desplaza
+  **arrastrándola con el mouse**. Un arrastre de más de 5 px anula el clic que lo cierra
+  (no abre el detalle ni reordena).
+
 ## 5b. Sin devolución física (oculta por default, 2026-12-08)
 
 Pedido de la junta: *"hay casos que aparecen como devoluciones pero no son devoluciones"*.
