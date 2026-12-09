@@ -22,6 +22,7 @@ export default function Incidencias() {
   const [form, setForm] = useState(FORM_VACIO);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
+  const [aviso, setAviso] = useState(null);
 
   const cargar = () => listarIncidencias().then((r) => setItems(r.data));
   useEffect(() => { cargar(); }, []);
@@ -31,15 +32,21 @@ export default function Incidencias() {
     cargar();
   };
 
-  const abrirForm = () => { setForm(FORM_VACIO); setError(null); setShowForm(true); };
+  const abrirForm = () => { setForm(FORM_VACIO); setError(null); setAviso(null); setShowForm(true); };
 
   const handleCrear = async (e) => {
     e.preventDefault();
-    if (!form.num_venta.trim()) { setError('Indica el # de venta'); return; }
+    if (!form.num_venta.trim()) { setError('Indica el # de venta o de carrito'); return; }
     setSaving(true);
     setError(null);
     try {
-      await crearIncidencia({ ...form, num_venta: form.num_venta.trim() });
+      const { data } = await crearIncidencia({ ...form, num_venta: form.num_venta.trim() });
+      const partes = [];
+      if (data?.creadas > 1) partes.push(`Se creó la incidencia en las ${data.creadas} órdenes del carrito.`);
+      if (data?.sin_proveedor > 0) {
+        partes.push(`${data.sin_proveedor === 1 ? '1 quedó' : `${data.sin_proveedor} quedaron`} sin proveedor: asigna la bodega en Ventas para que el proveedor la vea.`);
+      }
+      setAviso(partes.length ? partes.join(' ') : null);
       setShowForm(false);
       setForm(FORM_VACIO);
       await cargar();
@@ -76,7 +83,7 @@ export default function Incidencias() {
             </div>
             <form onSubmit={handleCrear} className="space-y-4">
               <div>
-                <label className="block text-sm font-medium text-notion-text-secondary mb-1"># de venta ML</label>
+                <label className="block text-sm font-medium text-notion-text-secondary mb-1"># de venta o de carrito ML</label>
                 <input
                   type="text"
                   value={form.num_venta}
@@ -130,6 +137,15 @@ export default function Incidencias() {
         </div>
       )}
 
+      {aviso && (
+        <div className="mb-4 flex items-start justify-between gap-3 px-4 py-3 bg-yellow-50 border border-yellow-200 rounded-lg text-sm text-notion-text-primary">
+          <span>{aviso}</span>
+          <button onClick={() => setAviso(null)} className="text-notion-text-secondary hover:text-notion-text-primary">
+            <X size={16} />
+          </button>
+        </div>
+      )}
+
       <div className="bg-white rounded-xl border border-notion-border overflow-hidden">
         <table className="w-full text-sm">
           <thead className="bg-notion-bg-subtle border-b border-notion-border">
@@ -147,7 +163,15 @@ export default function Incidencias() {
               <tr><td colSpan={isAdmin() ? 6 : 5} className="p-8 text-center text-notion-text-secondary">Sin incidencias</td></tr>
             ) : items.map((i) => (
               <tr key={i.id} className="border-t border-notion-border">
-                <td className="px-4 py-3 font-mono text-xs">{i.num_venta}</td>
+                <td className="px-4 py-3">
+                  <div className="font-mono text-xs">{i.num_venta_origen || i.num_venta}</div>
+                  {i.cuenta_ml && i.cuenta_ml !== 'principal' && (
+                    <div className="text-xs text-notion-text-secondary">Cuenta secundaria</div>
+                  )}
+                  {i.pack_id && (
+                    <div className="text-xs text-notion-text-secondary font-mono">Carrito {i.pack_id}</div>
+                  )}
+                </td>
                 <td className="px-4 py-3">
                   <span className="px-2 py-0.5 bg-notion-bg-subtle rounded text-xs font-medium">
                     {TIPOS[i.tipo] || i.tipo}

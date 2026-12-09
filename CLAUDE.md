@@ -192,6 +192,22 @@ igualdad exacta (compat con `?estado=Entregado`).
 otra decisión de negocio, pendiente con Gaby. Detalle → `docs/bitacora-sesiones.md` y
 [[project_filtro_ventas_canceladas]].
 
+### Incidencias: el número se resuelve venta → carrito (2026-12-09)
+
+Gaby captura en "Nueva incidencia" el número que ML le muestra: el `order.id` o el
+`pack_id` del carrito, de cualquiera de las dos cuentas (la secundaria se guarda como
+`secundaria::<order.id>`). Antes el endpoint insertaba el número tal cual, la FK lo
+rechazaba y la pantalla decía "No se pudo crear la incidencia".
+`routers/incidencias.py::_resolver_ventas` aplica la misma lógica que el albarán.
+
+🔴 **Reglas fijadas en `test_incidencias_resolver.py` (18/18):**
+1. Primero por número de venta (ambas cuentas + PK legacy); **sólo si no hay**, por
+   `pack_id`. Dos consultas separadas, **nunca un OR** (los 268 números ambiguos).
+2. **Un carrito crea una incidencia en CADA orden** (decisión de Mario), cada una con el
+   proveedor de su envío (`ENVIO_CUBRE_VENTA`). Efecto: "Incidencias abiertas" cuenta N.
+3. Si el número cae en las dos cuentas → **409, no se adivina** y no se inserta nada.
+4. Número inexistente, tipo inválido o vacío → 4xx con mensaje claro, nunca 500.
+
 ### Kits → componentes (2026-06-19)
 - ⚠️ Algunas ventas de ML son **kits**: el SKU (ej. `KIT0337`) es un **código sintético de RELUVSA** que **NO existe en ninguna factura**. El proveedor factura los **componentes reales** del kit (ej. `KDTL-057`, `KDTL-058`). Por eso una venta-kit salía siempre **"Pendiente"** aunque su factura estuviera cargada: el matcher buscaba `KIT0337` en los conceptos y nunca cruzaba.
 - **Solución:** Gaby sube **su propio Excel** de relación kit→componentes (3 columnas: `Paquete -> Tag` = KIT, `Componente -> Tag`, `Cantidad`) por un **uploader propio** (`POST /api/uploads/kits`, 4a tarjeta en Uploads.jsx). Parser `services/parser_kits.py` → tabla puente `kit_componentes (kit_sku, componente_codigo, cantidad)`. **Carga incremental** (upsert por PK; re-subir actualiza+agrega, no borra). `kit_sku` normalizado UPPER+TRIM (el Excel trae formatos inconsistentes y espacios finales). El Excel real: 656 kits, **1847 relaciones únicas** (1853 filas con 6 pares duplicados internos que el upsert colapsa).

@@ -3586,3 +3586,25 @@ para que tabla, contadores y Excel coincidan; el corte anterior (12-nov, `1d64a7
 sólo en el React y se había quitado. Nada se borra y la sync sigue igual. En prod: 24
 casos visibles; quedan ocultos 875, entre ellos **49 reclamos aún abiertos** (señalado a
 Mario). Sin fecha de inicio → se muestra.
+
+## 2026-12-09 — Incidencias: aceptar # de carrito y cuenta secundaria
+
+**Reporte de Gaby:** al crear una incidencia para `2000016369176739` (producto
+equivocado: llegó KR-90089 en vez de KMA-3290) la pantalla decía "No se pudo crear la
+incidencia".
+
+**Causa (verificada en prod, solo lectura):** el número era el `pack_id` del carrito de
+la orden `2000019900431716` de la **cuenta secundaria**, guardada como
+`secundaria::2000019900431716`. El endpoint insertaba el número tal cual; la FK
+`incidencias.num_venta → ventas_ml` lo rechazaba con un 500 sin `detail`. Ni con el
+número de orden habría funcionado, por el prefijo de cuenta.
+
+**Arreglo:** `routers/incidencias.py::_resolver_ventas` replica el cruce del albarán
+(venta en ambas cuentas → si no, carrito; nunca OR). Decisión de Mario: un carrito crea
+la incidencia en **todas** sus órdenes. Número en las dos cuentas → 409; inexistente →
+404 con mensaje; tipo inválido → 400. El listado muestra el número original, "Cuenta
+secundaria" y el carrito. La pantalla avisa cuando se crearon varias o quedaron sin
+proveedor. Test: `test_incidencias_resolver.py` (18/18).
+
+**Efecto conocido:** "Incidencias abiertas" cuenta N por un carrito de N órdenes. No se
+tocaron métricas.
