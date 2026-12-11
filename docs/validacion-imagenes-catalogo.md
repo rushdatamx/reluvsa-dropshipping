@@ -68,6 +68,13 @@ headers, contados por URL única:
 | `X-Imagenes-Dominio-No-Autorizado` | URL fuera de la política del perfil |
 | `X-Imagenes-Formato-No-Verificable` | no se pudo extraer dimensión |
 
+`X-Imagenes-Minimo-Pixeles` informa el mínimo aplicado por el perfil.
+
+🔴 Todos estos headers deben estar en `expose_headers` del CORS (`backend/main.py`):
+el frontend (Vercel) es otro origen y sin eso el navegador los oculta. Hasta el
+2026-12-11 no estaban y el resumen nunca se mostró en producción. Si se agrega un
+header nuevo, agregarlo también ahí.
+
 `X-Imagenes-Eliminadas = Revisadas - Validas`. La interfaz presenta el mismo
 desglose después de descargar el archivo.
 

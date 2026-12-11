@@ -744,6 +744,10 @@ quedarse en **"Sin acceso"** en el DevCenter.
 - 🔴 **`fastapi<0.129` y `uvicorn<0.40` están fijados en `requirements.txt`.** Un build
   sin tope instaló fastapi 0.165 y cada request daba 500 (`telemetry get_logger`
   TypeError). No quitar el tope sin probar el build.
+- 🔴 **Un header de respuesta que lea el frontend debe ir en `expose_headers` del CORS**
+  (`backend/main.py`). Vercel y Railway son orígenes distintos: sin eso el navegador lo
+  oculta y la pantalla no lo ve, aunque en local sí funcione. Pasó con el resumen
+  `X-Imagenes-*` de Publicaciones (nunca se vio en producción hasta 2026-12-11).
 - **Gotchas de la API interna:** `POST /api/auth/login` devuelve el JWT en el campo `token` (no
   `access_token`); `crear_token` no existe (se firma inline en `login()`); los proveedores entran
   con USERNAME, no correo (`cauplas`, `kim`, `ag`, `vazlo`, `kg`).

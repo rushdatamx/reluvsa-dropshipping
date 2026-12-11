@@ -3668,3 +3668,19 @@ con el mínimo del perfil.
 20/20, `test_publicaciones_masivas` 92/92, CAUPLAS 39/39, AG 31/31, `npm run build` limpio.
 Archivo real: 6,471 SKU con foto con los SKU de las 4 pestañas; 160 URL reales validadas en
 3.2 s (estimado ~131 s para todas, límite 240 s), 160/160 válidas con mínimo 800.
+
+**CORS (hallazgo de la misma sesión):** el resumen de imágenes después de descargar nunca
+se veía en producción para ningún proveedor: el frontend (Vercel) y la API (Railway) son
+orígenes distintos y `main.py` no exponía los headers `X-Imagenes-*`. Se agregaron a
+`expose_headers` (verificado con TestClient: el header `Access-Control-Expose-Headers` sale
+con los 8). Regla nueva en CLAUDE.md §8.API.
+
+**Despliegue:** commit `2eb1ee9`, auditoría `api-guardian` APROBADA (sin llamadas a ML, el
+host se valida antes de conectar, temporales borrados). Verificado en producción
+2026-12-11 11:15: despliegue de Railway en SUCCESS con `imagenes_vazlo` y `expose_headers`
+en `/app`; el bundle de Vercel ya trae "Archivo de fotos VAZLO". No se hizo una corrida
+real con el usuario de Gaby.
+
+**Pendiente:** (1) Gaby confirma si acepta 800×800 → cambiar `minimo_pixeles_imagenes` del
+perfil VAZLO; (2) primera corrida con el master consolidado (generar por línea: ~370k
+publicaciones + ~131 s de validación de fotos contra el timeout de 300 s de la pantalla).
