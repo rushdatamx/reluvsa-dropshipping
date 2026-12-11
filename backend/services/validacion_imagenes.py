@@ -90,7 +90,8 @@ def dimensiones_imagen(datos: bytes) -> Optional[Tuple[int, int]]:
     return _dimensiones_jpeg(datos)
 
 
-def validar_imagen(url: str, dominios_permitidos: Iterable[str]) -> str:
+def validar_imagen(url: str, dominios_permitidos: Iterable[str],
+                   minimo_pixeles: int = MINIMO_PIXELES) -> str:
     if not _es_url_permitida(url, dominios_permitidos):
         return DOMINIO_NO_AUTORIZADO
     request = Request(url, method="GET", headers={"User-Agent": "RELUVSA-Portal/1.0",
@@ -105,13 +106,14 @@ def validar_imagen(url: str, dominios_permitidos: Iterable[str]) -> str:
         return NO_DISPONIBLE
     if dimensiones is None:
         return FORMATO_NO_VERIFICABLE
-    return VALIDA if min(dimensiones) >= MINIMO_PIXELES else RESOLUCION_INSUFICIENTE
+    return VALIDA if min(dimensiones) >= minimo_pixeles else RESOLUCION_INSUFICIENTE
 
 
 def filtrar_imagenes(filas: Iterable, dominios_permitidos: Iterable[str],
                      comprobar_url: Callable[[str], object] = None,
                      limite_urls: int = MAX_URLS_POR_DESCARGA,
-                     limite_segundos: int = LIMITE_TOTAL_SEGUNDOS) -> Dict[str, int]:
+                     limite_segundos: int = LIMITE_TOTAL_SEGUNDOS,
+                     minimo_pixeles: int = MINIMO_PIXELES) -> Dict[str, int]:
     """Quita URLs inválidas sin desplazar las posiciones Imagen 1–5."""
     filas = list(filas)
     urls = {url.strip() for fila in filas for url in fila.imagenes if isinstance(url, str) and url.strip()}
@@ -124,7 +126,7 @@ def filtrar_imagenes(filas: Iterable, dominios_permitidos: Iterable[str],
         raise ValueError(f"El catálogo contiene {len(urls):,} URLs únicas; el máximo es {limite_urls:,}. Divide la descarga por categoría.")
 
     def comprobar(url):
-        resultado = comprobar_url(url) if comprobar_url else validar_imagen(url, dominios_permitidos)
+        resultado = comprobar_url(url) if comprobar_url else validar_imagen(url, dominios_permitidos, minimo_pixeles)
         return VALIDA if resultado is True else (NO_DISPONIBLE if resultado is False else resultado)
 
     resultados = {}

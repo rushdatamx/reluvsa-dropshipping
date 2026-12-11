@@ -28,6 +28,10 @@ class PerfilCatalogo:
     anclas_header: tuple = ()
     marca_ml: str = ""          # lo que va en la columna Marca de la plantilla
     dominios_imagenes: tuple = () # hosts exactos autorizados para imágenes
+    # Lado mínimo (px) que debe medir cada foto. 1200 es la regla común
+    # (docs/validacion-imagenes-catalogo.md); sólo se baja por perfil y con
+    # decisión explícita de Gaby/Mario.
+    minimo_pixeles_imagenes: int = 1200
 
 
 PERFILES: Dict[str, PerfilCatalogo] = {
@@ -103,6 +107,12 @@ PERFILES: Dict[str, PerfilCatalogo] = {
         col_precio_costo=10,     # K  'Precio' (costo sin IVA, MXN)
         anclas_header=("marca", "modelo", "cilindraje", "anos", "posicion", "linea", "producto"),
         marca_ml="VAZLO",
+        # Fotos desde el export de AutoAzur (services/imagenes_vazlo.py). El
+        # contenedor es compartido: el lector exige además la carpeta /VAZLO/.
+        dominios_imagenes=("stoautoazurprod.blob.core.windows.net",),
+        # ⬜ Las fotos de VAZLO miden 800×800 (muestra 2026-12-11). Pendiente
+        # que Gaby confirme si se acepta bajar este mínimo para VAZLO.
+        minimo_pixeles_imagenes=1200,
     ),
     "DIFIRSA": PerfilCatalogo(
         codigo_bodega="DIFIRSA", nombre_hoja=None, fila_header=1,

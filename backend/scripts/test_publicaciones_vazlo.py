@@ -18,6 +18,9 @@ from services.generador_plantilla import (COLUMNAS, MAX_DESCRIPCION, Configuraci
 from services.parser_catalogo import _motor_vazlo, cruzar_variantes, leer_catalogo_detallado
 from services.perfiles_catalogo import perfil_de, proveedores_soportados
 from services.precio_publicacion import calcular_precio
+from services.imagenes_vazlo import asignar_imagenes_vazlo, leer_imagenes_vazlo
+from services.validacion_imagenes import (RESOLUCION_INSUFICIENTE, VALIDA, _es_url_permitida,
+                                          filtrar_imagenes)
 
 OK = 0
 
@@ -219,5 +222,76 @@ except ValueError as exc:
     check("master VAZLO con proveedor KG -> mensaje claro", "VAZLO" in str(exc))
 finally:
     os.unlink(ruta)
+
+# --- fotos VAZLO (export de AutoAzur, 2026-12-11) -------------------------
+BASE = "https://stoautoazurprod.blob.core.windows.net/mystorage/2594dd3a/"
+
+
+def libro_fotos(filas, headers=("NOMBRE", "URL", "ULTIMA MODIFICACION", "CALIDAD")):
+    wb_f = openpyxl.Workbook(); h = wb_f.active; h.append(list(headers))
+    for f in filas:
+        h.append(list(f))
+    t = tempfile.NamedTemporaryFile(suffix=".xlsx", delete=False); t.close(); wb_f.save(t.name)
+    return t.name
+
+
+ruta_f = libro_fotos([
+    ("20-039.jpg", BASE + "VAZLO/20-039.jpg", "", None),
+    ("20-039 (1).jpg", BASE + "VAZLO/20-039 (1).jpg", "", None),
+    ("20-039.jpg", BASE + "VAZLO/20-039-otra.jpg", "", None),       # misma posición: gana la 1a
+    ("1157.png", BASE + "ESAEVERCATÁLOGO/1157.png", "", None),        # otra carpeta
+    ("5050.png", BASE + "MICHELLE/5050.png", "", None),              # otra carpeta, SKU real
+    ("5050.jpg", "https://evil.example.com/x/VAZLO/5050.jpg", "", None),  # otro host
+    ("99-999.jpg", BASE + "VAZLO/99-999.jpg", "", None),             # sin SKU en master
+    (".ignore(this).txt", BASE + "VAZLO/.ignore(this).txt", "", None),
+    ("5050.jpg", BASE + "VAZLO/5050.jpg", "", None),
+])
+try:
+    gal, res = leer_imagenes_vazlo(ruta_f, ["20-039", "20", 5050, "7708H-MX"])
+finally:
+    os.unlink(ruta_f)
+check("fotos: SKU con guion no se parte ('20-039' no es SKU 20 foto 39)",
+      gal["20-039"][:2] == [BASE + "VAZLO/20-039.jpg", BASE + "VAZLO/20-039 (1).jpg"] and "20" not in gal)
+check("fotos: sólo carpeta VAZLO y host exacto (ESAEVER/MICHELLE/otro host fuera)",
+      res["urls_otra_carpeta"] == 4 and "1157" not in gal)
+check("fotos: SKU numérico del master (int 5050) cruza con 5050.jpg de VAZLO",
+      gal["5050"][0] == BASE + "VAZLO/5050.jpg")
+check("fotos: primera fila gana la posición y SKU inexistente se omite",
+      res["urls_sin_match"] == 1 and res["urls_validas"] == 3 and res["urls_omitidas"] == 6
+      and res["skus_con_fotos"] == 2 and res["sku_master_sin_foto"] == 2)
+
+ruta_f = libro_fotos([("a.jpg", "x")], headers=("ARCHIVO", "LIGA"))
+try:
+    leer_imagenes_vazlo(ruta_f, ["5050"])
+    check("fotos: sin NOMBRE/URL -> ValueError", False)
+except ValueError as exc:
+    check("fotos: sin NOMBRE/URL -> ValueError", "NOMBRE" in str(exc))
+finally:
+    os.unlink(ruta_f)
+
+perfil_v = perfil_de("VAZLO")
+check("perfil VAZLO autoriza sólo el host exacto de AutoAzur",
+      _es_url_permitida(BASE + "VAZLO/5050.jpg", perfil_v.dominios_imagenes)
+      and not _es_url_permitida("https://otro.blob.core.windows.net/VAZLO/5050.jpg", perfil_v.dominios_imagenes))
+
+con_foto = [f for f in f_datos if f.sku == "P100"]
+asignar_imagenes_vazlo(con_foto, {"P100": [BASE + "VAZLO/P100.jpg"] + [""] * 9})
+check("todas las publicaciones del SKU reciben la misma galería",
+      con_foto and all(f.imagenes[0] == BASE + "VAZLO/P100.jpg" for f in con_foto))
+out = tempfile.NamedTemporaryFile(suffix=".xlsx", delete=False); out.close()
+escribir_xlsx(con_foto[:1], config, out.name)
+ws_f = openpyxl.load_workbook(out.name)["Publicaciones"]; os.unlink(out.name)
+check("Imagen1 escrita en la plantilla", ws_f.cell(2, idx["Imagen1"]).value == BASE + "VAZLO/P100.jpg")
+
+
+class _F:
+    def __init__(self, u): self.imagenes = [u]
+
+
+f800 = [_F(BASE + "VAZLO/a.jpg")]
+conteo = filtrar_imagenes(f800, perfil_v.dominios_imagenes,
+                          comprobar_url=lambda u: RESOLUCION_INSUFICIENTE)
+check("mínimo configurable: 800x800 se elimina con el mínimo vigente", conteo["resolucion_insuficiente"] == 1
+      and f800[0].imagenes == [""])
 
 print(f"\n{OK}/{OK} OK")

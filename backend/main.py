@@ -28,6 +28,14 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization"],
+    # El frontend (Vercel) es otro origen: sin esto el navegador oculta los
+    # headers del resumen de imágenes de /api/publicaciones/generar.
+    expose_headers=[
+        "X-Imagenes-Revisadas", "X-Imagenes-Validas", "X-Imagenes-Eliminadas",
+        "X-Imagenes-No-Disponibles", "X-Imagenes-Resolucion-Insuficiente",
+        "X-Imagenes-Dominio-No-Autorizado", "X-Imagenes-Formato-No-Verificable",
+        "X-Imagenes-Minimo-Pixeles",
+    ],
 )
 
 # Inicializa BD al arrancar (idempotente)

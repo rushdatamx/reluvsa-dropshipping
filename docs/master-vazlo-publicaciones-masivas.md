@@ -24,7 +24,8 @@
 | 5 | Marca = `VAZLO` por default (editable en la UI). |
 | 6 | Columna K = **costo sin IVA en MXN** → `calcular_precio`. Vacía → Precio y Envío Gratis vacíos. |
 | 7 | Una descripción mayor a 32,000 caracteres se recorta por compatibilidades **completas** y se agrega "…y N compatibilidades más". |
-| 8 | Fotos pendientes: la columna J se ignora e Imagen1–10 quedan vacías. Sin dominio autorizado. |
+| 8 | ~~Fotos pendientes~~ → **archivo de fotos VAZLO opcional** (2026-12-11, ver sección Fotos). La columna J sigue ignorada (viene vacía). |
+| 9 | **Gaby consolida TODAS las pestañas (SUSPENSION, AMORTIGUADORES, CUBREPOLVO) en la primera** (2026-12-11). El lector no cambia: sigue leyendo sólo la primera. |
 
 ## Columnas (primera pestaña, ubicadas por encabezado)
 
@@ -39,7 +40,7 @@
 | G | PRODUCTO | **SKU** (`5050.0` → `5050`) | ✅ |
 | H | DESCRIPCION | Nota por compatibilidad en la descripción | opcional |
 | I | Notas Esp | "Especificaciones:" del SKU (únicas) | opcional |
-| J | Link imagen | **Ignorada** (fotos pendientes) | — |
+| J | Link imagen | **Ignorada** (viene vacía; las fotos van en archivo aparte) | — |
 | K | Precio | Costo sin IVA MXN | opcional |
 | L | Existencias | Stock | opcional |
 
@@ -91,6 +92,29 @@ HONDA ACCORD L4 2.3L 1998-2002 DER. — AUT. / STD.   <- H al final
 - L vacía en todo el archivo → `stock=None` (Cantidad y VAZLO vacías, otras bodegas en 0).
   Si L trae datos → validación estricta KG: vacío/texto/negativo/decimal/inconsistente excluye el SKU.
 
+## Fotos (2026-12-11)
+
+Archivo **opcional** `imagenes-vazlo.xlsx`: export del almacenamiento de AutoAzur con
+`NOMBRE`, `URL` (`ULTIMA MODIFICACION` y `CALIDAD` se ignoran). Lector:
+`services/imagenes_vazlo.py`. Sin el archivo, Imagen1–10 quedan vacías como antes.
+
+- 🔴 **Sólo la carpeta `/VAZLO/`** (segmento inmediato al archivo) del host exacto
+  `stoautoazurprod.blob.core.windows.net`. El contenedor es compartido (ESAEVER, GONHER,
+  MICHELLE, LLANTAS…): sin este filtro, focos ESAEVER `1157.png` cruzaban con SKU de SOPORTE.
+- 🔴 **Nombre completo = SKU = Imagen1.** NO se usa la regla `SKU-2` de CAUPLAS/AG: los SKU
+  llevan guion (`20-039` se leería como SKU `20` foto 39). `SKU (n)` = Imagen n+1.
+- La misma galería va a todas las publicaciones del SKU (y a "Títulos por corregir").
+- Después pasa por `validacion_imagenes.filtrar_imagenes` con
+  `perfil.minimo_pixeles_imagenes`.
+- ⬜ **Resolución:** las fotos de VAZLO miden **800×800** (muestra de 25 + 160, 2026-12-11).
+  Con el mínimo común de 1200 se eliminan todas. El perfil VAZLO sigue en 1200 hasta que
+  Gaby confirme; con 800, 160/160 pasan.
+
+Medición con el archivo real (7,249 URL): 6,718 de la carpeta VAZLO; con los SKU de las 4
+pestañas, **6,471 SKU con foto** (97% de SUSPENSION; SOPORTE, AMORTIGUADORES y CUBREPOLVO
+0). 532 URL de otras carpetas descartadas, 246 sin SKU. Validar las 6,471 URL: ~131 s
+estimado (límite 240 s). Con el master actual (sólo SOPORTE) el cruce da 0.
+
 ## Cruce con Publicaciones ML
 
 Exacto `SKU + título normalizado`, como KG (sin metadato de compatibilidad → lookup O(1)).
@@ -118,6 +142,6 @@ Las publicaciones vivas de VAZLO usan `VAZLO-30-578&30-578`; al partir por `&` l
 - **SKU sin prefijo:** en el Módulo 1, el paso 1 del matcher acepta coincidencias parciales del
   código. Un SKU corto (`5050`) publicado sin `VAZLO-` podría cruzar con la factura equivocada.
   Decisión de Mario: publicar tal cual; vigilarlo.
-- Si Gaby consolida las otras pestañas en la primera: AMORTIGUADORES, SUSPENSION y CUBREPOLVO
+- **Gaby SÍ las va a consolidar (2026-12-11):** AMORTIGUADORES, SUSPENSION y CUBREPOLVO
   suben el total a ~370k publicaciones y hay SKU con descripciones de hasta 195k caracteres
   (se recortan con "…y N más").

@@ -71,6 +71,7 @@ export default function Publicaciones() {
   const [publicacionesML, setPublicacionesML] = useState(null);
   const [imagenesCauplas, setImagenesCauplas] = useState(null);
   const [imagenesAg, setImagenesAg] = useState(null);
+  const [imagenesVazlo, setImagenesVazlo] = useState(null);
 
   const [analisis, setAnalisis] = useState(null);
   const [lineasSel, setLineasSel] = useState([]);
@@ -140,7 +141,7 @@ export default function Publicaciones() {
     if (!catalogo) return;
     setCargando(true); setError(null); setAnalisis(null); setLineasSel([]); setSistemasSel([]);
     try {
-      const { data } = await pubAnalizar(proveedor, catalogo, publicacionesML, imagenesCauplas, imagenesAg, tipoAg);
+      const { data } = await pubAnalizar(proveedor, catalogo, publicacionesML, imagenesCauplas, imagenesAg, tipoAg, imagenesVazlo);
       setAnalisis(data);
     } catch (err) {
       setError(err.response?.data?.detail || 'No pude analizar el catálogo.');
@@ -159,6 +160,7 @@ export default function Publicaciones() {
         publicaciones_ml: publicacionesML,
         imagenes_cauplas: imagenesCauplas,
         imagenes_ag: imagenesAg,
+        imagenes_vazlo: imagenesVazlo,
         tipo_ag: tipoAg,
         lineas: lineasSel.length ? JSON.stringify(lineasSel) : '',
         sistemas: sistemasSel.length ? JSON.stringify(sistemasSel) : '',
@@ -178,6 +180,7 @@ export default function Publicaciones() {
           resolucionInsuficiente: Number(respuesta.headers['x-imagenes-resolucion-insuficiente'] || 0),
           dominioNoAutorizado: Number(respuesta.headers['x-imagenes-dominio-no-autorizado'] || 0),
           formatoNoVerificable: Number(respuesta.headers['x-imagenes-formato-no-verificable'] || 0),
+          minimoPixeles: Number(respuesta.headers['x-imagenes-minimo-pixeles'] || 1200),
         });
       }
     } catch (err) {
@@ -204,6 +207,7 @@ export default function Publicaciones() {
     setSistemasSel([]);
     setImagenesCauplas(null);
     setImagenesAg(null);
+    setImagenesVazlo(null);
     setConfig((prev) => ({ ...prev, marca: marcas[codigo] || '' }));
   };
 
@@ -274,6 +278,12 @@ export default function Publicaciones() {
             <Campo label="Archivo de fotos AG" hint={`Libro FOTOS AG.xlsx; obligatorio. ${tipoAg === 'kits' ? 'Los kits cruzan por código completo' : 'Los productos cruzan por SKU y número de imagen'}, hasta 10 fotos`}>
               <input type="file" accept=".xlsx" className="w-full text-sm mt-2"
                      onChange={(e) => setImagenesAg(e.target.files?.[0] || null)} />
+            </Campo>
+          )}
+          {proveedor === 'VAZLO' && (
+            <Campo label="Archivo de fotos VAZLO (opcional)" hint="Export de AutoAzur con NOMBRE y URL (imagenes-vazlo.xlsx). Sólo se usan las fotos de la carpeta VAZLO, cruzadas por SKU completo">
+              <input type="file" accept=".xlsx" className="w-full text-sm mt-2"
+                     onChange={(e) => { setImagenesVazlo(e.target.files?.[0] || null); setAnalisis(null); }} />
             </Campo>
           )}
         </div>
@@ -381,7 +391,7 @@ export default function Publicaciones() {
               VAZLO procesa sólo la primera pestaña del master y genera una publicación por rango de
               años (sin desglose por año). Precio (K) y Existencias (L) son
               opcionales: si vienen vacías, Precio y Cantidad quedan vacíos para captura manual.
-              Las fotos se capturan a mano.
+              {analisis.fotos ? 'Las fotos salen del archivo de fotos VAZLO.' : 'Sin archivo de fotos, las imágenes se capturan a mano.'}
             </div>
           )}
           {analisis.formato === 'master_ag' && (
@@ -394,13 +404,13 @@ export default function Publicaciones() {
 
           {analisis.fotos && (
             <div className="mb-3 p-3 bg-blue-50 text-blue-900 rounded-lg text-xs">
-              <strong>Fotos {analisis.formato === 'master_ag' ? 'AG' : 'CAUPLAS'}:</strong> {analisis.fotos.skus_con_fotos.toLocaleString('es-MX')} SKU con fotos,
+              <strong>Fotos {analisis.formato === 'master_ag' ? 'AG' : analisis.formato === 'master_vazlo' ? 'VAZLO' : 'CAUPLAS'}:</strong> {analisis.fotos.skus_con_fotos.toLocaleString('es-MX')} SKU con fotos,
               {' '}{analisis.fotos.urls_detectadas.toLocaleString('es-MX')} URLs detectadas y
               {' '}{analisis.fotos.urls_validas.toLocaleString('es-MX')} cruzadas.
               {' '}{analisis.fotos.urls_omitidas.toLocaleString('es-MX')} omitidas
-              {' '}({analisis.fotos.urls_sin_match.toLocaleString('es-MX')} sin match) y
+              {' '}({analisis.fotos.urls_sin_match.toLocaleString('es-MX')} sin match{analisis.fotos.urls_otra_carpeta ? `, ${analisis.fotos.urls_otra_carpeta.toLocaleString('es-MX')} de otras carpetas` : ''}) y
               {' '}{analisis.fotos.sku_master_sin_foto.toLocaleString('es-MX')} SKU del master sin foto.
-              <span className="block mt-1">Las URLs se validarán al descargar: HTTPS, {analisis.formato === 'master_ag' ? 'bucket autorizado' : 'ImageKit'}, archivo de imagen y mínimo 1200×1200.</span>
+              <span className="block mt-1">Las URLs se validarán al descargar: HTTPS, {analisis.formato === 'master_ag' ? 'bucket autorizado' : analisis.formato === 'master_vazlo' ? 'almacenamiento de AutoAzur' : 'ImageKit'}, archivo de imagen y mínimo {(analisis.fotos.minimo_pixeles || 1200)}×{(analisis.fotos.minimo_pixeles || 1200)}.</span>
             </div>
           )}
 
@@ -538,8 +548,12 @@ export default function Publicaciones() {
               <><strong>GONHER deja vacíos el stock y las imágenes.</strong> Se completan manualmente;
               la hoja GC no forma parte de este proceso.</>
             ) : analisis.formato === 'master_vazlo' ? (
-              <><strong>VAZLO deja vacías las imágenes</strong> (y el stock y el precio si el master no los trae).
-              Se completan manualmente después de generar la plantilla.</>
+              analisis.fotos
+                ? <><strong>VAZLO llena Imagen 1 desde el archivo de fotos.</strong> Sólo se aceptan imágenes HTTPS
+                  de la carpeta VAZLO de AutoAzur, sin redirecciones y de al menos {(analisis.fotos.minimo_pixeles || 1200)}×{(analisis.fotos.minimo_pixeles || 1200)}.
+                  El stock y el precio quedan vacíos si el master no los trae.</>
+                : <><strong>VAZLO deja vacías las imágenes</strong> (y el stock y el precio si el master no los trae).
+                  Sube el archivo de fotos VAZLO para llenarlas, o complétalas después de generar la plantilla.</>
             ) : (
               <><strong>Imagen 1–5 se conservan desde el catálogo cuando existan</strong> y sólo pasan si el dominio está autorizado, responden y miden al menos 1200×1200.
               Imagen 6–10 permanecen vacías.</>
@@ -550,7 +564,7 @@ export default function Publicaciones() {
             <div className="mt-3 p-3 bg-green-50 text-green-800 rounded-lg text-xs">
               Se verificaron <strong>{resultadoImagenes.revisadas.toLocaleString('es-MX')} URLs únicas</strong>:
               {' '}<strong>{resultadoImagenes.validas.toLocaleString('es-MX')}</strong> válidas.
-              {resultadoImagenes.eliminadas > 0 && <> Se quitaron <strong>{resultadoImagenes.eliminadas.toLocaleString('es-MX')}</strong>: {resultadoImagenes.noDisponibles} no disponibles, {resultadoImagenes.resolucionInsuficiente} con resolución menor a 1200×1200, {resultadoImagenes.dominioNoAutorizado} de dominio no autorizado y {resultadoImagenes.formatoNoVerificable} de formato no verificable.</>}
+              {resultadoImagenes.eliminadas > 0 && <> Se quitaron <strong>{resultadoImagenes.eliminadas.toLocaleString('es-MX')}</strong>: {resultadoImagenes.noDisponibles} no disponibles, {resultadoImagenes.resolucionInsuficiente} con resolución menor a {resultadoImagenes.minimoPixeles}×{resultadoImagenes.minimoPixeles}, {resultadoImagenes.dominioNoAutorizado} de dominio no autorizado y {resultadoImagenes.formatoNoVerificable} de formato no verificable.</>}
             </div>
           )}
 

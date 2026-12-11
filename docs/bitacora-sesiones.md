@@ -3644,3 +3644,27 @@ fotos y regenerar (VAZLO tarda).
 92/92 (incluye que los endpoints nuevos son `def`); suites AG, CAUPLAS, DIFIRSA, GONHER,
 KIMS y VAZLO en verde; prueba con el master VAZLO real (2,353 publicaciones, ~450 KB,
 re-descarga idéntica byte a byte); `npm run build` limpio.
+
+## 2026-12-11 — Publicaciones masivas: fotos VAZLO
+
+**Pedido:** agregar a VAZLO la opción de foto, como en los demás proveedores.
+
+**Diagnóstico:** la columna J (`Link imagen`) del master viene vacía. Gaby entregó
+`imagenes-vazlo.xlsx`, export del almacenamiento de AutoAzur: 7,249 URL de todo el
+contenedor (VAZLO 6,718; el resto ESAEVER, GONHER, MICHELLE, LLANTAS…). Las fotos de la
+carpeta VAZLO son de la pestaña SUSPENSION (97% de sus 6,637 SKU); SOPORTE, la única que
+leía el portal, tiene 0. Las fotos miden 800×800 (el portal exige 1200).
+
+**Decisiones:** Gaby consolida todas las pestañas en la primera (el lector no cambia).
+Archivo de fotos **opcional**. Resolución: pendiente de confirmar con Gaby; el mínimo pasó
+a ser un campo del perfil (`minimo_pixeles_imagenes`, VAZLO sigue en 1200).
+
+**Implementación:** `services/imagenes_vazlo.py` (sólo carpeta `/VAZLO/`, nombre completo =
+SKU, `SKU (n)` = foto n+1, nunca la regla `SKU-2`), perfil VAZLO con el host de AutoAzur,
+`imagenes_vazlo` en `/analizar` y `/generar`, campo en la pantalla y textos de resolución
+con el mínimo del perfil.
+
+**Verificación:** `test_publicaciones_vazlo.py` 62/62 (10 nuevas), `test_validacion_imagenes`
+20/20, `test_publicaciones_masivas` 92/92, CAUPLAS 39/39, AG 31/31, `npm run build` limpio.
+Archivo real: 6,471 SKU con foto con los SKU de las 4 pestañas; 160 URL reales validadas en
+3.2 s (estimado ~131 s para todas, límite 240 s), 160/160 válidas con mínimo 800.

@@ -30,6 +30,7 @@ from services.generador_plantilla import (
 )
 from services.imagenes_cauplas import asignar_imagenes_cauplas, leer_imagenes_cauplas
 from services.imagenes_ag import asignar_imagenes_ag, leer_imagenes_ag
+from services.imagenes_vazlo import asignar_imagenes_vazlo, leer_imagenes_vazlo
 from services.parser_catalogo import (cruzar, cruzar_variantes, leer_catalogo_detallado,
                                       leer_publicaciones, leer_skus_publicados)
 from services.perfiles_catalogo import perfil_de, proveedores_soportados
@@ -153,6 +154,16 @@ def _validar_tipo_ag(resultado, tipo_ag):
             detail=f"{opcion} requiere {catalogo}; el archivo cargado corresponde a la otra opción de AG.")
 
 
+def _leer_fotos_vazlo(archivo: UploadFile, piezas):
+    ruta = _guardar_tmp(archivo)
+    try:
+        return leer_imagenes_vazlo(ruta, (p["clave"] for p in piezas))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    finally:
+        ruta.unlink(missing_ok=True)
+
+
 @router.get("/proveedores")
 def listar_proveedores_soportados(_=Depends(require_admin)):
     """Proveedores con perfil de catálogo listo."""
@@ -174,6 +185,7 @@ def analizar(
     publicaciones_ml: UploadFile = File(None),
     imagenes_cauplas: UploadFile = File(None),
     imagenes_ag: UploadFile = File(None),
+    imagenes_vazlo: UploadFile = File(None),
     tipo_ag: str = Form(""),
     _=Depends(require_admin),
 ):
@@ -192,6 +204,9 @@ def analizar(
         raise HTTPException(status_code=400, detail="ARGENPARTS requiere el Archivo de fotos AG (.xlsx).")
     if perfil.codigo_bodega != "AG" and imagenes_ag:
         raise HTTPException(status_code=400, detail="El archivo de fotos AG sólo aplica para ARGENPARTS.")
+    # VAZLO: el archivo de fotos es OPCIONAL (sin él, Imagen1–10 quedan vacías).
+    if perfil.codigo_bodega != "VAZLO" and imagenes_vazlo:
+        raise HTTPException(status_code=400, detail="El archivo de fotos VAZLO sólo aplica para VAZLO.")
     ruta_cat = _guardar_tmp(catalogo)
     ruta_pub = _guardar_tmp(publicaciones_ml) if publicaciones_ml else None
 
@@ -216,6 +231,9 @@ def analizar(
                 raise HTTPException(status_code=400, detail=str(exc))
             finally:
                 ruta_fotos_ag.unlink(missing_ok=True)
+        fotos_vazlo = None
+        if perfil.codigo_bodega == "VAZLO" and imagenes_vazlo:
+            fotos_vazlo, resumen_fotos = _leer_fotos_vazlo(imagenes_vazlo, piezas)
 
         publicados = set()
         if ruta_pub:
@@ -277,7 +295,8 @@ def analizar(
                 "errores_total": len(errores), "errores": errores[:200], "por_linea": por_producto,
                 "por_sistema": por_sistema,
                 **getattr(lectura, "metricas_kims", {}),
-                **({"fotos": resumen_fotos} if (fotos_cauplas is not None or fotos_ag is not None) else {})}
+                **({"fotos": {**resumen_fotos, "minimo_pixeles": perfil.minimo_pixeles_imagenes}} if (fotos_cauplas is not None or fotos_ag is not None
+                                                      or fotos_vazlo is not None) else {})}
 
         resultado = cruzar(piezas, publicados)
         por_linea = Counter(p["linea"] or "(sin línea)" for p in resultado["piezas_faltantes"])
@@ -315,6 +334,7 @@ def generar(
     publicaciones_ml: UploadFile = File(None),
     imagenes_cauplas: UploadFile = File(None),
     imagenes_ag: UploadFile = File(None),
+    imagenes_vazlo: UploadFile = File(None),
     tipo_ag: str = Form(""),
     descripcion_base: str = Form(""),
     marca: str = Form(""),
@@ -339,6 +359,9 @@ def generar(
         raise HTTPException(status_code=400, detail="ARGENPARTS requiere el Archivo de fotos AG (.xlsx).")
     if perfil.codigo_bodega != "AG" and imagenes_ag:
         raise HTTPException(status_code=400, detail="El archivo de fotos AG sólo aplica para ARGENPARTS.")
+    # VAZLO: el archivo de fotos es OPCIONAL (sin él, Imagen1–10 quedan vacías).
+    if perfil.codigo_bodega != "VAZLO" and imagenes_vazlo:
+        raise HTTPException(status_code=400, detail="El archivo de fotos VAZLO sólo aplica para VAZLO.")
     ruta_cat = _guardar_tmp(catalogo)
     ruta_pub = _guardar_tmp(publicaciones_ml) if publicaciones_ml else None
 
@@ -366,6 +389,9 @@ def generar(
                 raise HTTPException(status_code=400, detail=str(exc))
             finally:
                 ruta_fotos_ag.unlink(missing_ok=True)
+        galerias_vazlo = None
+        if perfil.codigo_bodega == "VAZLO" and imagenes_vazlo:
+            galerias_vazlo, resumen_fotos = _leer_fotos_vazlo(imagenes_vazlo, piezas)
 
         if ruta_pub and solo_faltantes and lectura.formato == "legado":
             publicados = leer_skus_publicados(ruta_pub)
@@ -435,6 +461,8 @@ def generar(
             asignar_imagenes_cauplas(filas + [e["fila_publicacion"] for e in titulos_por_corregir], galerias_cauplas)
         if galerias_ag is not None:
             asignar_imagenes_ag(filas + [e["fila_publicacion"] for e in titulos_por_corregir], galerias_ag)
+        if galerias_vazlo is not None:
+            asignar_imagenes_vazlo(filas + [e["fila_publicacion"] for e in titulos_por_corregir], galerias_vazlo)
         if ruta_pub and solo_faltantes and lectura.formato in FORMATOS_MASTER:
             filas = cruzar_variantes(filas, leer_publicaciones(ruta_pub))["pendientes"]
         if not filas and not titulos_por_corregir:
@@ -452,7 +480,8 @@ def generar(
         if any(any(isinstance(url, str) and url.strip() for url in fila.imagenes) for fila in filas_con_imagenes):
             try:
                 # El endpoint ya corre en un hilo aparte (def, no async def).
-                imagenes = filtrar_imagenes(filas_con_imagenes, perfil.dominios_imagenes)
+                imagenes = filtrar_imagenes(filas_con_imagenes, perfil.dominios_imagenes,
+                                            minimo_pixeles=perfil.minimo_pixeles_imagenes)
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc))
 
@@ -511,6 +540,7 @@ def generar(
                 "X-Fotos-CAUPLAS-Sin-Match": str((resumen_fotos or {}).get("urls_sin_match", 0)),
                 "X-Fotos-AG-Detectadas": str((resumen_fotos or {}).get("urls_detectadas", 0)),
                 "X-Fotos-AG-Sin-Match": str((resumen_fotos or {}).get("urls_sin_match", 0)),
+                "X-Imagenes-Minimo-Pixeles": str(perfil.minimo_pixeles_imagenes),
             },
         )
     finally:

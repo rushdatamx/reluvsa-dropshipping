@@ -621,7 +621,7 @@ Convenciones:
 |---|---|---|
 | Media | **Módulo 2: costo de envío por línea** | Hoy el precio sale SIN envío (con aviso en la UI). Gaby debe dar peso/línea (~30 valores). Ver §9. |
 | Media | **Módulo 2: avisarle a Gaby lo del 13%** | ML lo cobra sobre el precio final; hoy ella publica con un método que le deja ~$15 corta por pieza. Ver §9. |
-| Media | **Módulo 2: VAZLO — validar con Gaby** | Desplegado 2026-12-03 (`master_vazlo`, commits `6b17b8f`/`1448314`). Falta: primera corrida real de Gaby (generar por línea), validar los alias de línea, decidir dónde van las fotos y vigilar la memoria (~340 MB al generar las 30.8k filas; sólo rangos desde 2026-12-07). Ver `docs/master-vazlo-publicaciones-masivas.md`. |
+| Media | **Módulo 2: VAZLO — validar con Gaby** | Desplegado 2026-12-03 (`master_vazlo`, commits `6b17b8f`/`1448314`). Falta: primera corrida real de Gaby (generar por línea), validar los alias de línea, confirmar la resolución de fotos (800×800, ver §9) y vigilar la memoria (~340 MB al generar las 30.8k filas; sólo rangos desde 2026-12-07). Ver `docs/master-vazlo-publicaciones-masivas.md`. |
 | Media | **Módulo 2: Kits VAZLO — validar con Gaby** | Generados fuera del portal el 2026-12-07 con la regla del buscador de VAZLO (kit = marca+modelo+año+cilindraje+línea, separado por versión): `kits-vazlo/KITS VAZLO.xlsx`, 12,063 KVZ (4,166 a revisar). Falta: que Gaby valide, precio/stock de kit y decidir cómo publicarlos; al publicarlos, subir la pestaña de componentes al Módulo 1. Lógica: `kits-vazlo/LOGICA-KITS-VAZLO.md`. |
 | Baja | Rotar la password del admin `gaby@reluvsa.com` | Higiene, pendiente desde junio. |
 | Baja | Avisar por escrito al cliente | La app de ML debe quedarse en "Sin acceso" en *Publicación y sincronización* del DevCenter. |
@@ -828,7 +828,11 @@ cascada sin marca y luego `ALIAS_PRODUCTO_VAZLO`. 🔴 **Sólo el rango de años
 I como especificaciones y cada compatibilidad con su H, con tope de 32,000 caracteres
 (se recorta por compatibilidades completas con "…y N más"). K = costo sin IVA MXN y L = stock son
 **opcionales**: si vienen vacías en todo el archivo, Precio, Cantidad y bodega VAZLO quedan
-vacíos. Si traen datos, el stock se valida igual que KG. Fotos pendientes: J se ignora.
+vacíos. Si traen datos, el stock se valida igual que KG. Fotos: archivo **opcional**
+`imagenes-vazlo.xlsx` (export de AutoAzur, `services/imagenes_vazlo.py`); 🔴 sólo carpeta
+`/VAZLO/` y nombre completo = SKU (nunca la regla `SKU-2`: los SKU llevan guion). J se ignora.
+Gaby consolidará todas las pestañas en la primera (2026-12-11). ⬜ Fotos de 800×800: falta
+que Gaby confirme bajar `minimo_pixeles_imagenes` del perfil VAZLO (hoy 1200).
 Línea base: 37,131 filas, 5,089 SKU, 30,815 publicaciones, 4,665 por corregir. Contrato en
 `docs/master-vazlo-publicaciones-masivas.md`; regresión `test_publicaciones_vazlo.py`.
 

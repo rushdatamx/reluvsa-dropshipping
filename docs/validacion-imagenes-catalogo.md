@@ -13,7 +13,7 @@ Una URL del Excel o CSV auxiliar sólo se escribe en su posición Imagen si cump
 2. Usa HTTPS, sin credenciales, sin puerto alterno y sin redirecciones.
 3. El servidor responde 2xx con `Content-Type: image/*`.
 4. Se puede confirmar su resolución como JPEG, PNG, WebP o GIF.
-5. Ancho y alto son **>= 1200 px**.
+5. Ancho y alto son **>= `minimo_pixeles_imagenes` del perfil** (1200 por default).
 
 Ante error, timeout, formato desconocido o metadatos incompletos, se deja la
 celda vacía. No se mueve una imagen válida de Imagen 2 a Imagen 1, ni de ninguna
@@ -25,7 +25,13 @@ Los dominios no se descubren desde el Excel. Al crear un perfil de catálogo hay
 que decidir y declarar explícitamente `dominios_imagenes`, con hosts exactos y
 en minúsculas. Ejemplos vigentes: KG usa `("kgmedia.mx",)` y CAUPLAS
 `("ik.imagekit.io",)`. Una URL de un proveedor sin dominios configurados se
-elimina y cuenta como `dominio_no_autorizado`.
+elimina y cuenta como `dominio_no_autorizado`. VAZLO usa
+`("stoautoazurprod.blob.core.windows.net",)`; como ese contenedor es compartido, su
+lector exige además la carpeta `/VAZLO/` (ver `docs/master-vazlo-publicaciones-masivas.md`).
+
+El mínimo de resolución es `PerfilCatalogo.minimo_pixeles_imagenes` (default 1200).
+Sólo se cambia por perfil y con decisión explícita; el header
+`X-Imagenes-Minimo-Pixeles` y el resumen del análisis informan el valor aplicado.
 
 No autorizar subdominios mediante sufijos o comodines. Si un proveedor migra de
 CDN, añadir el host nuevo tras confirmarlo con el proveedor y conservar el viejo
