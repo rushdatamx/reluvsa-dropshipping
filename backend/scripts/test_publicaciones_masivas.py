@@ -395,7 +395,7 @@ check("un catálogo con demasiadas URLs se rechaza antes de abrir conexiones", l
 # procesan: pasó el 2026-12-04. Deben ser `def` para que FastAPI los mande a un hilo.
 import inspect
 from routers import publicaciones as _rp
-for _nombre in ("analizar", "generar"):
+for _nombre in ("analizar", "generar", "historial_reportes", "descargar_reporte"):
     check(f"/{_nombre} es def (no bloquea el event loop)",
           not inspect.iscoroutinefunction(getattr(_rp, _nombre)))
 

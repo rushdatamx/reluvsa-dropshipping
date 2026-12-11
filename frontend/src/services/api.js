@@ -191,6 +191,11 @@ export const pubGenerar = (payload) => {
   });
 };
 
+// Historial de plantillas generadas (últimos 30 días).
+export const pubReportes = () => api.get('/publicaciones/reportes');
+export const pubDescargarReporte = (id) =>
+  api.get(`/publicaciones/reportes/${id}/descargar`, { responseType: 'blob', timeout: 120000 });
+
 // Publicaciones Autozur: ambos archivos se procesan localmente. No usa la API de ML.
 export const autozurAnalizar = (publicaciones, catalogo, modo = 'general') => {
   const fd = new FormData();

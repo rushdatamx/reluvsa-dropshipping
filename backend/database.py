@@ -551,6 +551,31 @@ WHEN (SELECT COUNT(*) FROM ml_devolucion_archivos
       WHERE cuenta_ml=NEW.cuenta_ml AND claim_id=NEW.claim_id) >= 10
 BEGIN SELECT RAISE(ABORT, 'maximo 10 archivos'); END;
 
+-- Módulo 2: historial de las plantillas generadas en Publicaciones masivas.
+-- El .xlsx vive en UPLOADS_DIR/publicaciones (volumen). Retención: 30 días
+-- (services/historial_publicaciones.py::purgar_vencidos, perezosa).
+-- usuario_id SIN FK a propósito: el historial es accesorio y no debe fallar por
+-- un usuario borrado; usuario_email es la copia que se muestra.
+CREATE TABLE IF NOT EXISTS reportes_publicaciones (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    creado_en TEXT NOT NULL,
+    usuario_id INTEGER,
+    usuario_email TEXT,
+    codigo_bodega TEXT NOT NULL,
+    tipo_ag TEXT,
+    nombre_archivo TEXT NOT NULL,
+    archivo TEXT NOT NULL UNIQUE,
+    bytes INTEGER,
+    publicaciones INTEGER,
+    titulos_por_corregir INTEGER,
+    catalogo_nombre TEXT,
+    filtros_json TEXT,
+    config_json TEXT,
+    descargas INTEGER NOT NULL DEFAULT 0,
+    ultima_descarga_en TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_reportes_pub_creado ON reportes_publicaciones(creado_en);
+
 CREATE INDEX IF NOT EXISTS idx_ml_deposito_proveedor_node
     ON ml_deposito_proveedor(cuenta_ml, network_node_id);
 

@@ -20,6 +20,30 @@ en `backend/services/generador_plantilla.py`; `escribir_xlsx` escribe la pestañ
 escritor después de aplicar filtros de producto/sistema. El reporte se limita al
 catálogo y filtros solicitados en esa generación.
 
+## Actualización 2026-12-11 — historial de reportes (30 días)
+
+La pantalla de Publicaciones masivas tiene la sección **Historial de reportes**: cada
+plantilla que genera `POST /api/publicaciones/generar` se guarda y se puede volver a
+descargar sin re-subir el catálogo. Retención: **30 días** (decisión de Mario); lo
+anterior se borra con su archivo. Compartido entre admins, muestra quién lo generó.
+
+- Archivo en `UPLOADS_DIR/publicaciones/<uuid>.xlsx` (volumen `/data/uploads` en
+  Railway). 🔴 Nunca en `/tmp` ni en el repo: se pierde en cada redeploy.
+- Tabla `reportes_publicaciones`: fecha, usuario (email copiado, sin FK), proveedor,
+  nombre de descarga, conteos de `Publicaciones` y `Títulos por corregir`, catálogo,
+  filtros, configuración (marca, categoría, %), descargas y última descarga.
+- Endpoints: `GET /api/publicaciones/reportes` y
+  `GET /api/publicaciones/reportes/{id}/descargar` (admin; 404 si no existe o venció,
+  410 si falta el archivo). Ambos `def`, no `async def`.
+- Purga **perezosa** al generar, listar y descargar
+  (`services/historial_publicaciones.py::purgar_vencidos`); sin cron ni hilos.
+  También borra `.xlsx` huérfanos de la carpeta con más de 30 días.
+- 🔴 **El historial es accesorio:** si guardar falla, `/generar` entrega la plantilla
+  igual (se sirve el temporal y se borra al terminar el envío).
+- Sólo se guarda la salida, no los archivos de entrada.
+- Tamaño medido: 2,353 publicaciones VAZLO ≈ 450 KB (VAZLO completo ≈ 6 MB).
+- Regresión: `backend/scripts/test_historial_publicaciones.py` (30/30).
+
 ## Actualización 2026-12-03 — master VAZLO
 
 VAZLO tiene ahora el formato independiente `master_vazlo`, despachado por proveedor (sólo la

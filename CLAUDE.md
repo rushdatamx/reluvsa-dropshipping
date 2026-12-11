@@ -532,6 +532,11 @@ kit_componentes   (kit_sku, componente_codigo, cantidad)  -- tabla puente kit->c
                   -- PK(kit_sku, componente_codigo). kit_sku normalizado UPPER+TRIM. SIN FK
                   -- a ventas_ml. El matcher cruza la factura por estos componentes (no por el
                   -- SKU-kit sintético, que no existe en factura). Carga incremental (upsert).
+reportes_publicaciones (id, creado_en, usuario_email, codigo_bodega, nombre_archivo,
+                   archivo, publicaciones, titulos_por_corregir, filtros_json, config_json,
+                   descargas, ultima_descarga_en)
+                  -- historial del Módulo 2: plantillas generadas, 30 días. `archivo` es el
+                  -- uuid.xlsx en UPLOADS_DIR/publicaciones (lo genera el servidor).
 catalogos_proveedor + catalogo_items  (módulo 2 — publicaciones masivas, NO usado aún)
 publicaciones_ml + plantillas_ml      (módulo 2 — publicaciones masivas, NO usado aún)
 ```
@@ -826,6 +831,12 @@ I como especificaciones y cada compatibilidad con su H, con tope de 32,000 carac
 vacíos. Si traen datos, el stock se valida igual que KG. Fotos pendientes: J se ignora.
 Línea base: 37,131 filas, 5,089 SKU, 30,815 publicaciones, 4,665 por corregir. Contrato en
 `docs/master-vazlo-publicaciones-masivas.md`; regresión `test_publicaciones_vazlo.py`.
+
+**Historial de reportes (2026-12-11):** cada plantilla generada se guarda en
+`UPLOADS_DIR/publicaciones` (volumen) + tabla `reportes_publicaciones`, y se re-descarga
+desde la sección "Historial de reportes". 🔴 Retención 30 días con purga perezosa
+(`services/historial_publicaciones.py`), y **si guardar el historial falla la descarga NO
+falla**. Ver `docs/modulo2-publicaciones-masivas.md` (actualización 2026-12-11).
 
 ### Regla operativa nueva — GONHER
 

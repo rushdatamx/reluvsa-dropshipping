@@ -11,6 +11,7 @@ Flujo de 3 pasos que ve Gaby:
   3. POST /api/publicaciones/generar   -> descarga el .xlsx listo para ML
 """
 import json
+import logging
 import math
 import shutil
 import tempfile
@@ -19,7 +20,10 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
 
+from database import get_db
+from models import UserInfo
 from routers.auth import require_admin
 from services.generador_plantilla import (
     ConfiguracionProveedor, escribir_xlsx, generar_filas, generar_filas_con_reporte,
@@ -31,6 +35,10 @@ from services.parser_catalogo import (cruzar, cruzar_variantes, leer_catalogo_de
 from services.perfiles_catalogo import perfil_de, proveedores_soportados
 from services.precio_publicacion import ParametrosPrecio, envio_pendiente
 from services.validacion_imagenes import filtrar_imagenes
+from services.historial_publicaciones import (RETENCION_DIAS, listar as listar_reportes, purgar_vencidos,
+                                              registrar as registrar_reporte, ruta_para_descarga)
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/publicaciones", tags=["publicaciones"])
 
@@ -319,7 +327,7 @@ def generar(
     lineas: str = Form(""),          # JSON con las líneas elegidas; vacío = todas
     sistemas: str = Form(""),        # JSON con sistemas KIMS; vacío = todos
     solo_faltantes: bool = Form(True),
-    _=Depends(require_admin),
+    user: UserInfo = Depends(require_admin),
 ):
     """Genera el .xlsx listo para subir a Mercado Libre."""
     perfil = _perfil_o_400(codigo_bodega)
@@ -451,12 +459,47 @@ def generar(
         fd, destino = tempfile.mkstemp(suffix=".xlsx", dir=TMP_DIR)
         Path(destino).unlink(missing_ok=True)
         escribir_xlsx(filas, config, destino, titulos_por_corregir=titulos_por_corregir)
+        nombre_archivo = f"publicaciones_{codigo_bodega.lower()}_{len(filas)}.xlsx"
 
+        # Historial (últimos 30 días). 🔴 Es accesorio: si falla, la descarga sigue.
+        ruta_servir, reporte_id = Path(destino), None
+        try:
+            with get_db() as conn:
+                purgar_vencidos(conn)
+        except Exception:
+            logger.exception("No se pudo purgar el historial de publicaciones")
+        registro = None
+        try:
+            with get_db() as conn:
+                registro = registrar_reporte(conn, destino, user, {
+                    "codigo_bodega": codigo_bodega, "tipo_ag": tipo_ag,
+                    "nombre_archivo": nombre_archivo,
+                    "publicaciones": len(filas), "titulos_por_corregir": len(titulos_por_corregir),
+                    "catalogo_nombre": catalogo.filename,
+                    "filtros": {"lineas": json.loads(lineas) if lineas.strip() else [],
+                                "sistemas": json.loads(sistemas) if sistemas.strip() else []},
+                    "config": {"marca": config.marca, "categoria_ml": categoria_ml, "iva": iva,
+                               "utilidad": utilidad, "comision_ml": comision_ml, "envio": envio,
+                               "tipo_cambio_usd": tipo_cambio_usd},
+                })
+            ruta_servir, reporte_id = registro["ruta"], registro["id"]
+        except Exception:
+            logger.exception("No se pudo guardar el reporte en el historial")
+            # Si el archivo ya se movió pero la fila no se guardó, servirlo desde
+            # donde quedó (la purga de huérfanos lo limpia a los 30 días).
+            if registro and not Path(destino).exists():
+                ruta_servir = registro["ruta"]
+
+        # Si no se guardó en el historial, el temporal se borra tras enviarlo.
+        limpieza = (BackgroundTask(Path(ruta_servir).unlink, missing_ok=True)
+                    if reporte_id is None and Path(ruta_servir).parent == TMP_DIR else None)
         return FileResponse(
-            destino,
+            ruta_servir,
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            filename=f"publicaciones_{codigo_bodega.lower()}_{len(filas)}.xlsx",
+            filename=nombre_archivo,
+            background=limpieza,
             headers={
+                "X-Reporte-Id": str(reporte_id or ""),
                 "X-Imagenes-Revisadas": str(imagenes["revisadas"]),
                 "X-Imagenes-Validas": str(imagenes["validas"]),
                 "X-Imagenes-Eliminadas": str(imagenes["eliminadas"]),
@@ -474,3 +517,29 @@ def generar(
         ruta_cat.unlink(missing_ok=True)
         if ruta_pub:
             ruta_pub.unlink(missing_ok=True)
+
+
+# --- Historial de reportes (últimos 30 días) ---------------------------------
+
+@router.get("/reportes")
+def historial_reportes(_=Depends(require_admin)):
+    """Plantillas generadas en los últimos 30 días, la más reciente primero."""
+    with get_db() as conn:
+        purgar_vencidos(conn)
+        return {"retencion_dias": RETENCION_DIAS, "reportes": listar_reportes(conn)}
+
+
+@router.get("/reportes/{reporte_id}/descargar")
+def descargar_reporte(reporte_id: int, _=Depends(require_admin)):
+    with get_db() as conn:
+        purgar_vencidos(conn)
+        try:
+            ruta, nombre = ruta_para_descarga(conn, reporte_id)
+        except LookupError:
+            raise HTTPException(status_code=404, detail="Ese reporte no existe o ya venció (se guardan 30 días).")
+        except FileNotFoundError:
+            raise HTTPException(status_code=410, detail="El archivo de este reporte ya no está disponible.")
+    return FileResponse(
+        ruta, filename=nombre,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )

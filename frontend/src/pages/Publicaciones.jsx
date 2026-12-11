@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { PackagePlus, FileSpreadsheet, Download, AlertTriangle, Check, Loader2 } from 'lucide-react';
+import { PackagePlus, FileSpreadsheet, Download, AlertTriangle, Check, Loader2, History } from 'lucide-react';
 import PageHeader from '../components/PageHeader';
-import { pubProveedores, pubAnalizar, pubGenerar } from '../services/api';
+import { pubProveedores, pubAnalizar, pubGenerar, pubReportes, pubDescargarReporte } from '../services/api';
 
 // Cuerpo fijo de la descripción. Es el mismo texto de la plantilla real de Gaby:
 // ella lo edita una vez por proveedor y no lo vuelve a tocar.
@@ -26,6 +26,27 @@ FACTURACIÓN
 Contamos con un Sistema de auto-facturación, al momento de recibir tu producto te llegará un enlace para poder realizarla.
 
 Todas las aplicaciones son referenciales, se debe validar físicamente el producto.`;
+
+const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+
+// '2026-12-11T10:32:05' -> '11 dic 2026, 10:32'
+function fechaHoraCorta(iso) {
+  if (!iso) return '—';
+  const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/);
+  if (!m) return iso;
+  const [, anio, mes, dia, hh, mm] = m;
+  const fecha = `${parseInt(dia, 10)} ${MESES_CORTOS[parseInt(mes, 10) - 1]} ${anio}`;
+  return hh ? `${fecha}, ${hh}:${mm}` : fecha;
+}
+
+function descargarBlob(data, nombre) {
+  const url = URL.createObjectURL(new Blob([data]));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = nombre;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 function Campo({ label, hint, children }) {
   return (
@@ -58,6 +79,38 @@ export default function Publicaciones() {
   const [generando, setGenerando] = useState(false);
   const [error, setError] = useState(null);
   const [resultadoImagenes, setResultadoImagenes] = useState(null);
+  const [reportes, setReportes] = useState([]);
+  const [retencionDias, setRetencionDias] = useState(30);
+  const [cargandoReportes, setCargandoReportes] = useState(false);
+  const [descargandoId, setDescargandoId] = useState(null);
+  const [errorReportes, setErrorReportes] = useState(null);
+
+  const cargarReportes = () => {
+    setCargandoReportes(true);
+    pubReportes()
+      .then(({ data }) => {
+        setReportes(data.reportes || []);
+        setRetencionDias(data.retencion_dias || 30);
+        setErrorReportes(null);
+      })
+      .catch(() => setErrorReportes('No pude cargar el historial de reportes.'))
+      .finally(() => setCargandoReportes(false));
+  };
+
+  const descargarReporte = async (reporte) => {
+    setDescargandoId(reporte.id); setErrorReportes(null);
+    try {
+      const { data } = await pubDescargarReporte(reporte.id);
+      descargarBlob(data, reporte.nombre_archivo);
+      cargarReportes();
+    } catch (err) {
+      let detalle = 'No pude descargar el reporte.';
+      try { detalle = JSON.parse(await err.response.data.text()).detail || detalle; } catch (_) {}
+      setErrorReportes(detalle);
+    } finally {
+      setDescargandoId(null);
+    }
+  };
 
   const [config, setConfig] = useState({
     marca: '', categoria_ml: '',
@@ -80,6 +133,7 @@ export default function Publicaciones() {
         }
       })
       .catch(() => {});
+    cargarReportes();
   }, []);
 
   const analizar = async () => {
@@ -112,12 +166,8 @@ export default function Publicaciones() {
         ...config,
       });
       const { data } = respuesta;
-      const url = URL.createObjectURL(new Blob([data]));
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `publicaciones_${proveedor.toLowerCase()}.xlsx`;
-      a.click();
-      URL.revokeObjectURL(url);
+      descargarBlob(data, `publicaciones_${proveedor.toLowerCase()}.xlsx`);
+      cargarReportes();
       const revisadas = Number(respuesta.headers['x-imagenes-revisadas'] || 0);
       if (revisadas) {
         setResultadoImagenes({
@@ -511,6 +561,80 @@ export default function Publicaciones() {
           </button>
         </div>
       )}
+
+      {/* HISTORIAL — plantillas generadas en los últimos 30 días */}
+      <div className="bg-white rounded-xl border border-notion-border p-5 mt-4">
+        <div className="flex items-center justify-between mb-1">
+          <h3 className="font-semibold flex items-center gap-2">
+            <History size={18} /> Historial de reportes
+          </h3>
+          <button onClick={cargarReportes} disabled={cargandoReportes}
+                  className="text-xs text-notion-text-secondary hover:underline disabled:opacity-50">
+            {cargandoReportes ? 'Actualizando…' : 'Actualizar'}
+          </button>
+        </div>
+        <p className="text-xs text-notion-text-secondary mb-4">
+          Plantillas generadas por cualquier administrador. Se conservan los últimos {retencionDias} días;
+          después se borran automáticamente.
+        </p>
+
+        {errorReportes && (
+          <div className="mb-3 p-3 bg-red-50 text-danger rounded-lg text-sm flex gap-2">
+            <AlertTriangle size={16} className="shrink-0 mt-0.5" /> {errorReportes}
+          </div>
+        )}
+
+        {reportes.length === 0 ? (
+          <p className="text-sm text-notion-text-secondary">
+            {cargandoReportes ? 'Cargando…' : `Todavía no hay reportes generados en los últimos ${retencionDias} días.`}
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-left text-xs text-notion-text-secondary border-b border-notion-border">
+                  <th className="py-2 pr-3 font-semibold">Fecha</th>
+                  <th className="py-2 pr-3 font-semibold">Proveedor</th>
+                  <th className="py-2 pr-3 font-semibold">Catálogo</th>
+                  <th className="py-2 pr-3 font-semibold text-right">Publicaciones</th>
+                  <th className="py-2 pr-3 font-semibold text-right">Títulos por corregir</th>
+                  <th className="py-2 pr-3 font-semibold">Generado por</th>
+                  <th className="py-2 pr-3 font-semibold text-right">Descargas</th>
+                  <th className="py-2" />
+                </tr>
+              </thead>
+              <tbody>
+                {reportes.map((r) => (
+                  <tr key={r.id} className="border-b border-notion-border last:border-0">
+                    <td className="py-2 pr-3 whitespace-nowrap">{fechaHoraCorta(r.creado_en)}</td>
+                    <td className="py-2 pr-3">
+                      {nombres[r.codigo_bodega] || r.codigo_bodega}
+                      {r.tipo_ag && <span className="text-xs text-notion-text-secondary"> · {r.tipo_ag === 'kits' ? 'Kits' : 'Individuales'}</span>}
+                    </td>
+                    <td className="py-2 pr-3 text-xs text-notion-text-secondary max-w-[220px] truncate" title={r.catalogo_nombre || ''}>
+                      {r.catalogo_nombre || '—'}
+                    </td>
+                    <td className="py-2 pr-3 text-right">{(r.publicaciones ?? 0).toLocaleString('es-MX')}</td>
+                    <td className="py-2 pr-3 text-right">{(r.titulos_por_corregir ?? 0).toLocaleString('es-MX')}</td>
+                    <td className="py-2 pr-3 text-xs">{r.usuario_email || '—'}</td>
+                    <td className="py-2 pr-3 text-right" title={r.ultima_descarga_en ? `Última: ${fechaHoraCorta(r.ultima_descarga_en)}` : ''}>
+                      {r.descargas}
+                    </td>
+                    <td className="py-2 text-right">
+                      <button onClick={() => descargarReporte(r)}
+                              disabled={!r.disponible || descargandoId === r.id}
+                              className="px-3 py-1.5 bg-reluvsa-yellow text-reluvsa-black rounded-lg text-xs font-bold hover:brightness-95 disabled:opacity-50 inline-flex items-center gap-1.5">
+                        {descargandoId === r.id ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+                        {r.disponible ? 'Descargar' : 'No disponible'}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

@@ -15,6 +15,7 @@
 
 | Sesión | Tema | Estado hoy |
 |---|---|---|
+| [2026-12-11](#2026-12-11--publicaciones-masivas-historial-de-reportes) | Módulo 2: historial de reportes (30 días) | ✅ Implementado y probado localmente |
 | [2026-12-03](#2026-12-03--vazlo-en-publicaciones-masivas) | Módulo 2: master VAZLO | ✅ Desplegado (`6b17b8f`, `1448314`); falta validar con Gaby |
 | [2026-10-19](#2026-10-19--difirsa-facturas-conciliación-por-referencia-y-reparto) | DIFIRSA: facturas y reparto de cantidades | ✅ Implementado; requiere despliegue |
 | [2026-10-15](#2026-10-15--argenparts-desglose-anual-de-publicaciones) | ARGENPARTS: desglose anual de publicaciones | ✅ Implementado y verificado localmente |
@@ -3608,3 +3609,38 @@ proveedor. Test: `test_incidencias_resolver.py` (18/18).
 
 **Efecto conocido:** "Incidencias abiertas" cuenta N por un carrito de N órdenes. No se
 tocaron métricas.
+
+## 2026-12-11 — Publicaciones masivas: historial de reportes
+
+**Pedido de Mario:** una sección "Historial de reportes" con las plantillas creadas y
+descargadas recientemente. Decidió retención de **30 días**.
+
+**Problema:** `/generar` escribía el `.xlsx` en un temporal y lo mandaba directo; no
+quedaba ni el archivo ni registro. Perder el archivo obligaba a re-subir catálogo, CSV y
+fotos y regenerar (VAZLO tarda).
+
+**Qué se hizo:**
+- Tabla `reportes_publicaciones` + `services/historial_publicaciones.py` (registrar,
+  purgar, listar, descargar). El archivo se **mueve** (no se copia) a
+  `UPLOADS_DIR/publicaciones/<uuid>.xlsx`.
+- Endpoints `GET /reportes` y `GET /reportes/{id}/descargar`; `/generar` registra y
+  devuelve `X-Reporte-Id`.
+- Sección "Historial de reportes" al final de `Publicaciones.jsx`: fecha, proveedor,
+  catálogo, publicaciones, títulos por corregir, quién lo generó, descargas y botón.
+
+**Decisiones y hallazgos:**
+- `usuario_id` **sin FK**: con FK, un usuario inexistente (token de un usuario borrado)
+  hacía fallar el INSERT; se guarda el email como copia.
+- Si el historial falla, la descarga sigue (se probó con una excepción simulada). En ese
+  caso el temporal se borra tras enviarse; antes los temporales de `/generar` nunca se
+  limpiaban.
+- Purga perezosa (sin cron), conforme a la preferencia de Mario de no agregar automatismos.
+- ⚠️ Preexistente, no tocado: CORS no tiene `expose_headers`, así que en producción
+  (Vercel → Railway, cross-origin) el navegador **no puede leer** los headers
+  `X-Imagenes-*` y el aviso de imágenes verificadas no aparece. El historial no depende
+  de headers: recarga el listado.
+
+**Verificación:** `test_historial_publicaciones.py` 30/30; `test_publicaciones_masivas.py`
+92/92 (incluye que los endpoints nuevos son `def`); suites AG, CAUPLAS, DIFIRSA, GONHER,
+KIMS y VAZLO en verde; prueba con el master VAZLO real (2,353 publicaciones, ~450 KB,
+re-descarga idéntica byte a byte); `npm run build` limpio.
