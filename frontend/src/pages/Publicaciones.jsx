@@ -432,9 +432,10 @@ export default function Publicaciones() {
           {analisis.formato === 'master_spr' && (
             <div className="mb-3 p-3 bg-notion-bg rounded-lg text-xs text-notion-text-secondary">
               SPR lee las 4 pestañas del archivo sin unificarlas: Aplicaciones genera una publicación por
-              rango de años; Propiedades aporta especificaciones, precio y existencias; OEMs y Conversiones
+              cada año y otra con el rango completo; Propiedades aporta especificaciones, precio y existencias; OEMs y Conversiones
               van a la descripción. La marca de cada publicación es la EMPRESA del SKU (Partech, Rodatech o
-              Shark). Los SKU con existencias #N/A o sin Propiedades se excluyen y aparecen abajo.
+              Shark). Los SKU con existencias #N/A o sin Propiedades se excluyen y aparecen abajo. Todo el
+              archivo da más de 200 mil publicaciones: si la descarga tarda o falla, genera por línea.
             </div>
           )}
           {analisis.formato === 'master_ag' && (

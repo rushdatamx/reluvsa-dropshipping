@@ -3,7 +3,7 @@
 > Leer completo antes de tocar `_leer_master_spr`, `_hojas_spr`, `_costo_spr`, `_anios_spr`,
 > `_motor_spr`, `_titulo_spr`, `_describir_spr`, `ALIAS_PRODUCTO_SPR`, `ALIAS_POSICION_SPR`
 > o la rama `master_spr` de `generar_filas_con_reporte`.
-> Regresión: `backend/scripts/test_publicaciones_spr.py` (46/46).
+> Regresión: `backend/scripts/test_publicaciones_spr.py` (50/50).
 
 ## Pedido de Gaby (2026-12-14)
 
@@ -24,7 +24,7 @@ pestañas se unen por `PRODUCTO` (= SKU).
 | 2 | `Precio` (PROPIEDADES) = **costo sin IVA en MXN** → `calcular_precio` (fórmula común). |
 | 3 | Bodega nueva **`SPR`**: columna 39 de la plantilla, **al final**, sin mover las anteriores. |
 | 4 | **Fotos vacías por ahora** (el master no trae). Imagen1–10 quedan para captura manual; no se declaran dominios. |
-| 5 | Años como VAZLO: **una publicación por tramo con el rango completo** (`1999/2000`; un año suelto → `2007`). Sin bloques y sin partir rangos. |
+| 5 | ~~Años como VAZLO (sólo rango)~~ → **cambiado el 2026-12-15 (pedido de Gaby: "de spr no se desglosa por años")**: como KIMS, **una publicación por cada año del tramo + otra con el rango completo** (`1999`, `2000`, `1999/2000`; un año suelto → sólo `2007`). Sin bloques de años con espacios y sin partir el rango. |
 
 ## Las 4 pestañas
 
@@ -66,6 +66,14 @@ Cascada de `_titulo_spr`:
 1. `LÍNEA POS para MARCA MODELO MOTOR AÑOS`
 2. sin MARCA
 3. con `ALIAS_PRODUCTO_SPR` (`Zapatas para Freno de Tambor` → `Zapatas Freno Tambor`)
+
+**Desglose de años (`_variantes_spr`, 2026-12-15):** cada tramo `inicio-fin` da una etiqueta por
+año (`2000`, `2001`, …) más el rango completo `inicio/fin` al final; un tramo de un solo año da una
+sola etiqueta. Cada etiqueta pasa por la cascada **por separado**: si el rango no cabe en 60, los
+años sueltos (5 caracteres más cortos) sí pueden publicarse, y sólo lo que no cabe va a Títulos por
+corregir. Los tramos de `2000-2003, 2007-2008` no se cruzan: 2004–2006 no se publican. La columna de
+años de cada fila (`FilaPublicacion.aplicacion`) lleva la etiqueta de la variante. La descripción
+sigue listando cada compatibilidad con su rango.
 
 Posición por `ALIAS_POSICION_SPR` (`DEL` → `Del.`, `TRAS-IZQ` → `Tras. Izq.`, `DEL-TRAS` →
 `Del. y Tras.`). Un valor fuera del mapa (`DÁMPER`, `TOPE`) no va al título pero sí a la
@@ -110,13 +118,16 @@ CHEVROLET C2500 V8 6.5L 1999-2000 — DIESEL, ESTÁNDAR, 18.12MM
 | Años inválidos | 1 fila |
 | SKU sin precio (se publican) | 1 |
 | Compatibilidades válidas | 40,562 |
-| **Publicaciones** | **37,394** (Rodatech 20,300 · Partech 12,266 · Shark 4,828) |
-| Títulos por corregir | 2,036 |
-| Tiempo local | lectura ~7 s + generación + xlsx ~8 s; ~460 MB de pico |
+| **Publicaciones** (desde 2026-12-15, cada año + rango) | **226,082** (Rodatech 120,711 · Partech 74,456 · Shark 30,915) |
+| Títulos por corregir | 6,676 |
+| Tiempo local | ~43 s todo (lectura + generación + xlsx); **~2.0 GB de pico**; xlsx de 24.5 MB |
+| Antes (sólo rango, hasta 2026-12-15) | 37,394 publicaciones · 2,036 por corregir · ~460 MB |
 
 ## Pendientes
 
 - Gaby valida alias de línea y posición.
 - Fotos SPR (Mario define la fuente).
 - Costo de envío por línea (pendiente común del módulo).
-- Vigilar memoria en Railway (~460 MB de pico al generar todo; filtrar por línea si pesa).
+- 🔴 Vigilar memoria en Railway: generar TODO el archivo pica ~2 GB desde el desglose por año
+  (openpyxl en modo normal). Si tumba el servicio, generar por línea (la UI ya lo avisa) o pasar
+  `escribir_xlsx` a `write_only`.

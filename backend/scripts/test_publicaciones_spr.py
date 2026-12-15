@@ -13,7 +13,7 @@ import openpyxl
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from services.generador_plantilla import (BODEGAS, COLUMNAS, MAX_DESCRIPCION, ConfiguracionProveedor,
-                                          _titulo_spr, escribir_xlsx, generar_filas_con_reporte)
+                                          _titulo_spr, _variantes_spr, escribir_xlsx, generar_filas_con_reporte)
 from services.parser_catalogo import (_anios_spr, _costo_spr, _motor_spr, cruzar_variantes,
                                       leer_catalogo_detallado, normalizar_titulo)
 from services.perfiles_catalogo import perfil_de, proveedores_soportados
@@ -142,9 +142,27 @@ cfg = ConfiguracionProveedor("SPR", descripcion_base="DESCRIPCION BASE GABY")
 filas, rep = generar_filas_con_reporte(r.piezas, cfg)
 titulos = {f.titulo for f in filas}
 check("título completo con marca", "Bomba de Clutch para CHEVROLET C2500 V8 6.5L 1999/2000" in titulos, titulos)
-check("tramos separados", {"Bomba de Clutch para CHEVROLET C1500 L3 1.6L 2000/2003",
-                           "Bomba de Clutch para CHEVROLET C1500 L3 1.6L 2007/2008"} <= titulos)
-check("año suelto sin barra", "Bomba de Clutch para CADILLAC ESCALADE 2007" in titulos)
+check("desglose por año + rango completo (como KIMS)",
+      {"Bomba de Clutch para CHEVROLET C2500 V8 6.5L 1999",
+       "Bomba de Clutch para CHEVROLET C2500 V8 6.5L 2000",
+       "Bomba de Clutch para CHEVROLET C2500 V8 6.5L 1999/2000"} <= titulos, titulos)
+c1500 = {t for t in titulos if "C1500" in t}
+check("tramos separados: 4+1 y 2+1, sin cruzar el hueco entre tramos",
+      c1500 == {f"Bomba de Clutch para CHEVROLET C1500 L3 1.6L {a}" for a in
+                ("2000", "2001", "2002", "2003", "2000/2003", "2007", "2008", "2007/2008")}, c1500)
+check("sin bloques de años con espacios", not any("2000 2001" in t or "1999 2000" in t for t in titulos))
+escalade = [f.titulo for f in filas if "ESCALADE" in f.titulo]
+check("año suelto: una sola publicación, sin barra",
+      escalade == ["Bomba de Clutch para CADILLAC ESCALADE 2007"], escalade)
+check("columna de años lleva la etiqueta de la variante",
+      {f.aplicacion for f in filas if "C2500" in f.titulo} == {"1999", "2000", "1999/2000"},
+      {f.aplicacion for f in filas if "C2500" in f.titulo})
+cabe_anio = {"armadora": "CHEVROLET", "modelo": "SILVERADO 2500 HD", "motor": "V8 6.0L / V8 8.1L",
+             "posicion": "", "inicio": 2001, "fin": 2003}
+ok_v, fuera_v = _variantes_spr("Bomba de Agua", cabe_anio)
+check("rango que no cabe: los años sueltos sí se publican y el rango va a por corregir",
+      [e for e, _ in ok_v] == ["2001", "2002", "2003"] and [e for e, _ in fuera_v] == ["2001/2003"],
+      (ok_v, fuera_v))
 check("posición con alias", "Maza de Rueda Del. para FORD FUSION L4 2.0L 2017/2021" in titulos)
 check("posición desconocida no va al título", "Maza de Rueda para FORD FUSION L4 2.5L 2017/2021" in titulos)
 check("ningún título excede 60", all(len(t) <= 60 for t in titulos))
@@ -153,9 +171,10 @@ check("cascada: sin marca y con alias de línea",
                   "motor": "V8 5.7L", "posicion": "TRAS"}, "1999/2007")
       == "Zapatas Freno Tambor Tras. para SUBURBAN V8 5.7L 1999/2007")
 pendientes = [e for e in rep["exclusiones"] if e["motivo"] == "Título excede 60 caracteres"]
-check("título imposible va a Títulos por corregir con fila completa",
-      len(pendientes) == 1 and pendientes[0]["sku"] == "PTS-1" and pendientes[0]["fila_publicacion"].marca == "Partech"
-      and pendientes[0]["fila_publicacion"].stock == 3, [e["titulo_candidato"] for e in pendientes])
+check("título imposible va a Títulos por corregir con fila completa (cada año + rango)",
+      len(pendientes) == 10 and {e["sku"] for e in pendientes} == {"PTS-1"}
+      and all(e["fila_publicacion"].marca == "Partech" and e["fila_publicacion"].stock == 3 for e in pendientes),
+      [e["titulo_candidato"] for e in pendientes])
 check("marca por fila", {f.marca for f in filas if f.sku == "CM-968"} == {"Partech"}
       and {f.marca for f in filas if f.sku == "RT-1"} == {"Rodatech"})
 check("precio con la fórmula común", next(f.precio for f in filas if f.sku == "CM-968")

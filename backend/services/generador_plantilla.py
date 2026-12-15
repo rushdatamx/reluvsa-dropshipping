@@ -632,11 +632,25 @@ def _titulo_spr(producto, compat, anios, permitir_exceso=False) -> Optional[str]
 
 
 def _variantes_spr(producto, compat):
-    """Igual que VAZLO: UNA publicación por tramo con el rango completo."""
+    """Como KIMS: una publicación por cada año del tramo + otra con el rango completo
+    (pedido de Gaby 2026-12-15). Un tramo de un solo año da una sola. VAZLO sigue
+    sólo con rango. Cada etiqueta es independiente: si el rango no cabe en 60, los
+    años sueltos sí pueden publicarse (y lo que no cabe va a "Títulos por corregir").
+
+    Devuelve ([(etiqueta, titulo)], [(etiqueta, motivo)]).
+    """
     inicio, fin = compat["inicio"], compat["fin"]
-    anios = str(inicio) if inicio == fin else f"{inicio}/{fin}"
-    titulo = _titulo_spr(producto, compat, anios)
-    return ([titulo], []) if titulo else ([], [(anios, "Título excede 60 caracteres")])
+    etiquetas = [str(a) for a in range(inicio, fin + 1)]
+    if inicio != fin:
+        etiquetas.append(f"{inicio}/{fin}")
+    titulos, fuera = [], []
+    for etiqueta in etiquetas:
+        titulo = _titulo_spr(producto, compat, etiqueta)
+        if titulo:
+            titulos.append((etiqueta, titulo))
+        else:
+            fuera.append((etiqueta, "Título excede 60 caracteres"))
+    return titulos, fuera
 
 
 def _describir_spr(pieza, config):
@@ -938,14 +952,14 @@ def generar_filas_con_reporte(piezas, config):
                         "inicio": compat.get("inicio"), "fin": compat.get("fin"), "motivo": motivo}
                     exclusiones.append(_fila_pendiente(exclusion, pieza, candidato, precio, descripcion,
                         anios, stock=pieza.get("stock"), marca=marca, linea=producto))
-                for titulo in titulos:
+                for etiqueta, titulo in titulos:
                     par = (str(pieza.get("clave")).upper(), " ".join(_sin_acentos(titulo).split()))
                     if par in vistos:
                         deduplicadas += 1
                         continue
                     vistos.add(par)
                     filas.append(FilaPublicacion(titulo, str(pieza.get("clave") or "").strip(), producto,
-                        precio, descripcion, f"{compat.get('inicio')}-{compat.get('fin')}", False, [],
+                        precio, descripcion, etiqueta, False, [],
                         compat.get("fila"), stock=pieza.get("stock"), marca=marca))
             continue
         if pieza.get("formato") == "master_difrisa":

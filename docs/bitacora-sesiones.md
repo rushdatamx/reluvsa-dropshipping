@@ -15,6 +15,7 @@
 
 | Sesión | Tema | Estado hoy |
 |---|---|---|
+| [2026-12-15 (c)](#2026-12-15-c--spr-desglosa-por-año-como-kims) | Módulo 2: SPR desglosa por año | ✅ Implementado y probado localmente |
 | [2026-12-15 (b)](#2026-12-15-b--kits-vazlo-dentro-del-portal) | Módulo 2 + Módulo 1: Kits VAZLO en el portal | ✅ Implementado y probado localmente |
 | [2026-12-15](#2026-12-15--publicaciones-masivas-alta-del-proveedor-spr) | Módulo 2: proveedor SPR (4 pestañas) | ✅ Implementado y probado localmente |
 | [2026-12-11](#2026-12-11--publicaciones-masivas-historial-de-reportes) | Módulo 2: historial de reportes (30 días) | ✅ Implementado y probado localmente |
@@ -3765,3 +3766,21 @@ falla, el concepto queda pendiente y visible.
   200, `/generar` 200 filtrando por línea, el master SPR con KG elegido → 400.
 - **Pendiente:** validación de Gaby (alias de línea/posición), fuente de fotos SPR, costo de
   envío por línea. Contrato: `docs/master-spr-publicaciones-masivas.md`.
+
+## 2026-12-15 (c) — SPR desglosa por año (como KIMS)
+
+- **Pedido de Gaby:** *"de spr no se desglosa por años, me podría apoyar agregando eso para que
+  si se desglose"*. SPR había nacido copiando a VAZLO (una publicación por tramo, sólo rango).
+- **Opciones medidas con `MASIVO SPR.xlsx`:** rango + 2 bloques (KG/CAUPLAS/AG) 120,707 ·
+  cada año + rango (KIMS) 226,082 · sólo cada año (GONHER) 192,252 · actual 37,394.
+- **Decisión de Mario:** patrón KIMS — cada año del tramo + el rango completo; un año suelto da
+  una sola. Cada etiqueta pasa la cascada de título por separado (si el rango no cabe, los años
+  sueltos sí se publican). VAZLO no se toca.
+- **Cambio:** `_variantes_spr` devuelve `(etiqueta, título)`; la fila lleva la etiqueta en
+  `aplicacion`. Aviso SPR en la UI actualizado (sugiere generar por línea si la descarga falla).
+- **Medido:** 226,082 publicaciones (Rodatech 120,711 · Partech 74,456 · Shark 30,915), 6,676
+  títulos por corregir, ningún título > 60. Generar todo + xlsx: ~43 s, **~2.0 GB de pico**,
+  24.5 MB. Riesgo de memoria en Railway: vigilar la primera corrida completa.
+- **Pruebas:** `test_publicaciones_spr.py` 50/50 (desglose 1999-2000, tramos 4+1 y 2+1, año
+  suelto, rango que no cabe con años que sí, 10 pendientes de PTS-1). AG, CAUPLAS, DIFIRSA,
+  GONHER, KIMS, masivas, VAZLO, Autozur y Kits VAZLO siguen en verde.

@@ -624,7 +624,7 @@ Convenciones:
 | Media | **Módulo 2: costo de envío por línea** | Hoy el precio sale SIN envío (con aviso en la UI). Gaby debe dar peso/línea (~30 valores). Ver §9. |
 | Media | **Módulo 2: avisarle a Gaby lo del 13%** | ML lo cobra sobre el precio final; hoy ella publica con un método que le deja ~$15 corta por pieza. Ver §9. |
 | Media | **Módulo 2: VAZLO — validar con Gaby** | Desplegado 2026-12-03 (`master_vazlo`, commits `6b17b8f`/`1448314`). Falta: primera corrida real de Gaby (generar por línea), validar los alias de línea, vigilar la memoria (~340 MB al generar las 30.8k filas; sólo rangos desde 2026-12-07). Ver `docs/master-vazlo-publicaciones-masivas.md`. |
-| Media | **Módulo 2: SPR — validar con Gaby** | Agregado 2026-12-15 (`master_spr`, 4 pestañas sin unificar, marca = EMPRESA por SKU, bodega SPR al final). Falta: primera corrida de Gaby, validar alias de línea/posición, fuente de fotos y vigilar memoria (~460 MB al generar las 37.4k filas). Ver `docs/master-spr-publicaciones-masivas.md`. |
+| Media | **Módulo 2: SPR — validar con Gaby** | Agregado 2026-12-15 (`master_spr`, 4 pestañas sin unificar, marca = EMPRESA por SKU, bodega SPR al final). Falta: primera corrida de Gaby, validar alias de línea/posición, fuente de fotos y vigilar memoria (~2 GB al generar las 226k filas desde el desglose por año del 2026-12-15). Ver `docs/master-spr-publicaciones-masivas.md`. |
 | Media | **Módulo 2: Kits VAZLO — validar con Gaby** | Integrados al portal 2026-12-15 (opción "Kits VAZLO" en Publicaciones; códigos KVZ permanentes; carga a `kit_componentes`; cruce exacto VAZLO en el matcher). Falta: primera corrida de Gaby, decidir qué hacer con los 4,166 kits por revisar, precio/stock de kit cuando el master los traiga y verificar con el primer XML de VAZLO el código facturado y si trae el # de venta. Ver `docs/kits-vazlo-portal.md`. |
 | Media | **Código diario de autorización de envíos en el portal** | La API de ML NO lo trae (verificado 2026-12-08, ambas cuentas). Plan: correo diario de ML → n8n → `POST /api/codigos-envio` → tarjeta sólo admin. Nada construido aún. Ver `docs/codigo-autorizacion-envios-n8n.md`. |
 | Media | **Stock directo a la API de AutoAzur** | Railway Pro con Static Outbound IPs (3 IPs compartidas, AutoAzur debe aprobar las 3). Falta redeploy + ticket + docs/credenciales de AutoAzur. Ver `docs/integracion-autoazur-api.md`. |
@@ -858,13 +858,16 @@ Publicaciones. Precio/stock vacíos. Al **generar** se cargan las piezas a `kit_
 
 **SPR (2026-12-15):** formato `master_spr`, código y bodega `SPR` (columna 39, **al final**; la
 plantilla tiene ahora 39 columnas). `MASIVO SPR.xlsx` se lee **tal cual, con sus 4 pestañas**
-unidas por PRODUCTO (= SKU): APLICACIONES genera una publicación por tramo de años (rango
-completo, como VAZLO; `2000-2003, 2007-2008` = 2 tramos); PROPIEDADES da especificaciones +
+unidas por PRODUCTO (= SKU): APLICACIONES genera, por cada tramo de años, 🔴 **una publicación por año
++ otra con el rango completo** (como KIMS, pedido de Gaby 2026-12-15; un año suelto = una sola;
+`2000-2003, 2007-2008` = 2 tramos, el hueco no se publica; cada etiqueta pasa la cascada por
+separado: si el rango no cabe, los años sueltos sí); PROPIEDADES da especificaciones +
 costo sin IVA (`$1,051.13` o número) + Existencias; OEMS y CONVERSIONES (opcionales) sólo van a
 la descripción. 🔴 **Marca = EMPRESA por SKU** (Partech/Rodatech/Shark), no un valor fijo.
 Existencias `#N/A`, SKU sin PROPIEDADES o LÍNEA = EMPRESA excluyen el SKU/fila con reporte;
 precio `#N/A` publica sin precio. Fotos vacías (el master no las trae). Línea base: 5,758 SKU,
-5,467 utilizables, 37,394 publicaciones, 2,036 por corregir. Contrato en
+5,467 utilizables, **226,082 publicaciones**, 6,676 por corregir; generar todo pica **~2 GB**
+(la UI sugiere generar por línea si falla). Contrato en
 `docs/master-spr-publicaciones-masivas.md`; regresión `test_publicaciones_spr.py`.
 
 **Historial de reportes (2026-12-11):** cada plantilla generada se guarda en

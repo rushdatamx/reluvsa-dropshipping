@@ -44,6 +44,13 @@ anterior se borra con su archivo. Compartido entre admins, muestra quién lo gen
 - Tamaño medido: 2,353 publicaciones VAZLO ≈ 450 KB (VAZLO completo ≈ 6 MB).
 - Regresión: `backend/scripts/test_historial_publicaciones.py` (30/30).
 
+## Actualización 2026-12-15 (c) — SPR desglosa por año
+
+A pedido de Gaby, SPR deja de publicar sólo el rango (como VAZLO) y pasa al patrón de KIMS:
+una publicación por cada año del tramo más otra con el rango completo. 37,394 → 226,082
+publicaciones; generar todo pica ~2 GB. VAZLO no cambia. Detalle en
+`docs/master-spr-publicaciones-masivas.md`.
+
 ## Actualización 2026-12-15 — master SPR (4 pestañas)
 
 SPR (marcas Partech, Rodatech y Shark) tiene el formato `master_spr`, despachado por
