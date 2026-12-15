@@ -10,13 +10,18 @@ todas las piezas que cumplen (verificado 2026-12-07: busqueda.php?ceMarca&ceMode
 
 Uso (desde la raíz del repo):
     backend/.venv/bin/python -I kits-vazlo/generar_kits_vazlo.py \
-        "kits-vazlo/MASTER VAZLO UNIFICADO.xlsx" "kits-vazlo/KITS VAZLO.xlsx"
+        "kits-vazlo/MASTER VAZLO UNIFICADO.xlsx" "kits-vazlo/KITS VAZLO.xlsx" \
+        ["kits-vazlo/imagenes-vazlo.xlsx"]
+
+El 3er argumento (opcional) es el export de fotos de AutoAzur: agrega las fotos de cada
+pieza al kit. Sin él, el Excel sale exactamente igual que el aprobado por RELUVSA.
 
 Lógica completa: LOGICA-KITS-VAZLO.md (misma carpeta).
 """
 import re
 import sys
 from collections import defaultdict
+from pathlib import Path
 
 import openpyxl
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -50,6 +55,7 @@ EJES_VARIANTE = [
 ]
 # En bujes, CHICO/GRANDE/PUNTA en la misma posición se complementan (no son opciones).
 TAMANOS = ("CHICO", "MEDIO", "GRANDE", "PUNTA")
+MAX_FOTOS = 10  # máximo de Imagen1..Imagen10 en la plantilla de ML
 
 
 def txt(v):
@@ -111,7 +117,44 @@ def leer_master(ruta):
             a_mx[base] = s
     for f in filas:
         f["sku"] = a_mx.get(f["sku"], f["sku"])
-    return filas, descartadas, len(a_mx)
+    return filas, descartadas, a_mx
+
+
+def cargar_fotos(ruta, filas, a_mx):
+    """{SKU del kit: [urls]} con la misma regla del portal (services/imagenes_vazlo.py:
+    sólo carpeta /VAZLO/, nombre = SKU = foto 1, 'SKU (n)' = foto n+1). Si la pieza no
+    tiene foto con su nombre, se usa la de su gemelo (con o sin -MX): es la misma pieza."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
+    from services.imagenes_vazlo import leer_imagenes_vazlo
+    skus = {f["sku"] for f in filas}
+    galerias, resumen = leer_imagenes_vazlo(ruta, skus | set(a_mx))
+    gemelo = {mx: base for base, mx in a_mx.items()}
+    gemelo.update(a_mx)
+    fotos = {}
+    for s in skus:
+        urls = galerias.get(s.upper()) or galerias.get(gemelo.get(s, "").upper()) or []
+        urls = [u for u in urls if u]
+        if urls:
+            fotos[s] = urls
+    return fotos, resumen
+
+
+def galeria_kit(skus_en_orden, fotos):
+    """Primero la foto principal de cada pieza (en el orden del kit), luego las
+    adicionales por ronda; sin repetir y con tope de MAX_FOTOS."""
+    out, ronda = [], 0
+    while len(out) < MAX_FOTOS:
+        hubo = False
+        for s in skus_en_orden:
+            urls = fotos.get(s, [])
+            if ronda < len(urls):
+                hubo = True
+                if urls[ronda] not in out and len(out) < MAX_FOTOS:
+                    out.append(urls[ronda])
+        if not hubo:
+            break
+        ronda += 1
+    return out
 
 
 def armar(sel, linea):
@@ -210,7 +253,7 @@ def vehiculo_txt(marca, modelo, motor, ini, fin, version):
     return t + (f" ({version})" if version else "")
 
 
-def escribir(salida, filas, kits, codigo, aplica):
+def escribir(salida, filas, kits, codigo, aplica, fotos=None):
     # Validación: cada pieza existe en el master para ese vehículo y año.
     existe = set()
     for f in filas:
@@ -240,23 +283,35 @@ def escribir(salida, filas, kits, codigo, aplica):
 
     ws = wb.active
     ws.title = "KITS"
+    imagenes = [f"Imagen{i}" for i in range(1, MAX_FOTOS + 1)]
     encabezado(ws, ["KIT", "PRODUCTOS QUE COMPONEN EL KIT", "NOMBRE DEL KIT", "LÍNEA",
                     "PIEZAS TOTALES", "N.º DE AUTOS", "AUTOS A LOS QUE LE QUEDA",
-                    "¿REVISAR?", "DETALLE A REVISAR"],
-               [12, 46, 40, 30, 9, 9, 60, 10, 60])
-    resumen = defaultdict(lambda: [0, 0])
+                    "¿REVISAR?", "DETALLE A REVISAR"]
+               + (["FOTOS"] + imagenes if fotos is not None else []),
+               [12, 46, 40, 30, 9, 9, 60, 10, 60]
+               + ([10] + [30] * MAX_FOTOS if fotos is not None else []))
+    resumen = defaultdict(lambda: [0, 0, 0, 0])  # kits, a revisar, con todas, sin foto
     for k in sorted(kits, key=lambda k: codigo[k]):
         linea, clave = k
         comps, alt = kits[k]
         kvz = codigo[k]
         apl = sorted(apl_por_kit[kvz])
+        orden_piezas = sorted(comps.items(), key=lambda kv: kv[1][1])
         productos = "\n".join(f"{c} × {s}  ({' / '.join(dict.fromkeys(ps))})"
-                              for s, (c, ps) in sorted(comps.items(), key=lambda kv: kv[1][1]))
+                              for s, (c, ps) in orden_piezas)
         autos = [vehiculo_txt(*a) for a in apl]
         lista = "\n".join(autos[:20]) + (f"\n…y {len(autos) - 20} más" if len(autos) > 20 else "")
-        ws.append([kvz, productos, nombre_kit(linea, comps), linea,
-                   sum(c for c, _ in comps.values()), len(autos), lista,
-                   "Sí" if alt else "No", "\n".join(alt) or None])
+        fila = [kvz, productos, nombre_kit(linea, comps), linea,
+                sum(c for c, _ in comps.values()), len(autos), lista,
+                "Sí" if alt else "No", "\n".join(alt) or None]
+        if fotos is not None:
+            con_foto = sum(1 for s in comps if s in fotos)
+            estado = "Todas" if con_foto == len(comps) else ("Algunas" if con_foto else "Ninguna")
+            gal = galeria_kit([s for s, _ in orden_piezas], fotos)
+            fila += [estado] + gal + [None] * (MAX_FOTOS - len(gal))
+            resumen[linea][2] += estado == "Todas"
+            resumen[linea][3] += estado == "Ninguna"
+        ws.append(fila)
         for c in ws[ws.max_row]:
             c.alignment = ajuste
         resumen[linea][0] += 1
@@ -282,11 +337,23 @@ def escribir(salida, filas, kits, codigo, aplica):
             ws.append([codigo[k], s, c])
             n_comp += 1
 
+    if fotos is not None:
+        ws = wb.create_sheet("FOTOS POR PIEZA")
+        encabezado(ws, ["SKU", "¿TIENE FOTO?", "N.º DE FOTOS"] + imagenes,
+                   [14, 12, 12] + [30] * MAX_FOTOS)
+        for s in sorted({s for comps, _ in kits.values() for s in comps}):
+            urls = fotos.get(s, [])[:MAX_FOTOS]
+            ws.append([s, "Sí" if urls else "No", len(urls)] + urls
+                      + [None] * (MAX_FOTOS - len(urls)))
+        ws.auto_filter.ref = ws.dimensions
+
     ws = wb.create_sheet("RESUMEN")
-    encabezado(ws, ["LÍNEA", "KITS", "KITS A REVISAR"], [34, 10, 16])
-    for linea, (n, r) in sorted(resumen.items(), key=lambda kv: -kv[1][0]):
-        ws.append([linea, n, r])
-    ws.append(["TOTAL", len(kits), sum(r for _, r in resumen.values())])
+    extra = ["KITS CON TODAS LAS FOTOS", "KITS SIN FOTO"] if fotos is not None else []
+    encabezado(ws, ["LÍNEA", "KITS", "KITS A REVISAR"] + extra, [34, 10, 16, 26, 16])
+    for linea, (n, r, t, z) in sorted(resumen.items(), key=lambda kv: -kv[1][0]):
+        ws.append([linea, n, r] + ([t, z] if fotos is not None else []))
+    tot = lambda i: sum(v[i] for v in resumen.values())
+    ws.append(["TOTAL", len(kits), tot(1)] + ([tot(2), tot(3)] if fotos is not None else []))
     for c in ws[ws.max_row]:
         c.font = negrita
 
@@ -295,14 +362,25 @@ def escribir(salida, filas, kits, codigo, aplica):
 
 
 def main():
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 4):
         sys.exit(__doc__)
-    filas, descartadas, gemelos = leer_master(sys.argv[1])
-    print(f"Filas: {len(filas)} (descartadas {descartadas}); gemelos -MX: {gemelos}")
+    filas, descartadas, a_mx = leer_master(sys.argv[1])
+    print(f"Filas: {len(filas)} (descartadas {descartadas}); gemelos -MX: {len(a_mx)}")
     kits, codigo, aplica = generar(filas)
-    n_apl, n_comp, resumen = escribir(sys.argv[2], filas, kits, codigo, aplica)
-    revisar = sum(r for _, r in resumen.values())
+    fotos = None
+    if len(sys.argv) == 4:
+        fotos, res = cargar_fotos(sys.argv[3], filas, a_mx)
+        piezas = {s for comps, _ in kits.values() for s in comps}
+        print(f"Fotos: {res['skus_con_fotos']} SKU con foto en el archivo | piezas de kits "
+              f"con foto: {len(piezas & set(fotos))} de {len(piezas)}")
+    n_apl, n_comp, resumen = escribir(sys.argv[2], filas, kits, codigo, aplica, fotos)
+    revisar = sum(v[1] for v in resumen.values())
     print(f"Kits: {len(kits)} | a revisar: {revisar} | aplicaciones: {n_apl} | componentes: {n_comp}")
+    if fotos is not None:
+        todas = sum(v[2] for v in resumen.values())
+        ninguna = sum(v[3] for v in resumen.values())
+        print(f"Kits con todas las fotos: {todas} | con algunas: {len(kits) - todas - ninguna} "
+              f"| sin foto: {ninguna}")
     print("Validación: OK")
 
 

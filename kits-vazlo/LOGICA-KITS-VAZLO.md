@@ -13,11 +13,19 @@
 | `MASTER VAZLO UNIFICADO.xlsx` | Insumo: las 4 pestañas del master (SOPORTE, SUSPENSION, AMORTIGUADORES, CUBREPOLVO) pegadas en SOPORTE. |
 | **`KITS VAZLO.xlsx`** | Resultado. |
 | `generar_kits_vazlo.py` | Generador (~45 s). Correrlo dos veces da el mismo archivo y los mismos códigos. |
+| `imagenes-vazlo.xlsx` | Opcional: export de fotos de AutoAzur (NOMBRE, URL). Ver "Fotos". |
+| `KITS VAZLO (aprobado 2026-12-07).xlsx` | Respaldo del Excel que **RELUVSA aprobó** (sin fotos). |
 
 ```bash
 backend/.venv/bin/python -I kits-vazlo/generar_kits_vazlo.py \
-  "kits-vazlo/MASTER VAZLO UNIFICADO.xlsx" "kits-vazlo/KITS VAZLO.xlsx"
+  "kits-vazlo/MASTER VAZLO UNIFICADO.xlsx" "kits-vazlo/KITS VAZLO.xlsx" \
+  "kits-vazlo/imagenes-vazlo.xlsx"
 ```
+
+Sin el 3er argumento sale idéntico al Excel aprobado (verificado celda por celda).
+
+> ✅ **2026-12-11: RELUVSA aprobó este Excel.** La regla de los kits no se cuestiona ni se
+> rediseña; los cambios posteriores sólo **agregan** columnas o pestañas.
 
 ## La regla
 
@@ -98,6 +106,30 @@ son opciones, así que no se marcan.
 
 Nombre del kit: `PAR <LÍNEA>` si es una pieza × 2, `JUEGO <LÍNEA>` si es una pieza en más
 cantidad y `KIT <LÍNEA>` si son piezas distintas.
+
+## Fotos (2026-12-11, pedido de Gaby)
+
+Un `KVZ` no tiene foto propia: sus fotos son **las de sus piezas**.
+
+- El cruce reusa `backend/services/imagenes_vazlo.py::leer_imagenes_vazlo`, la misma regla del
+  portal: sólo la carpeta `/VAZLO/`, nombre del archivo = SKU = foto 1 y `SKU (n)` = foto n+1.
+  🔴 No se usa la regla `SKU-2`, porque los SKU de VAZLO llevan guion.
+- Si una pieza no tiene foto con su nombre, se usa la de su **gemelo** (con o sin `-MX`):
+  es la misma pieza. Así se recuperan 29.
+- **Galería del kit:** primero la foto principal de cada pieza, en el orden de "PRODUCTOS
+  QUE COMPONEN EL KIT"; luego las adicionales por ronda, sin repetir y con un máximo de 10.
+- **KITS** suma al final las columnas **FOTOS** (`Todas` / `Algunas` / `Ninguna`) e
+  **Imagen1…Imagen10**.
+- La pestaña nueva **FOTOS POR PIEZA** lista cada pieza usada en kits, con o sin foto, para
+  pedir las que faltan.
+- **RESUMEN** suma las columnas "KITS CON TODAS LAS FOTOS" y "KITS SIN FOTO".
+
+Corrida 2026-12-11: **6,199 de 11,910 piezas con foto**. Hoy cada pieza trae **una sola**
+foto (el archivo no tiene copias `(n)` en la carpeta VAZLO). Kits: **5,482 con todas las
+fotos**, 252 con algunas y 6,329 sin ninguna; faltan sobre todo amortiguadores, soportes de
+motor y topes. Las 246 fotos de la carpeta VAZLO que no cruzan son de SKU que no están en
+el master. Las fotos miden **800×800**, y el mínimo de 1200 del portal sigue pendiente con
+Gaby. Las URLs se copian tal cual, sin validar resolución.
 
 ## Resultado (corrida 2026-12-07)
 
