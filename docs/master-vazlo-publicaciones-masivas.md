@@ -106,9 +106,10 @@ Archivo **opcional** `imagenes-vazlo.xlsx`: export del almacenamiento de AutoAzu
 - La misma galería va a todas las publicaciones del SKU (y a "Títulos por corregir").
 - Después pasa por `validacion_imagenes.filtrar_imagenes` con
   `perfil.minimo_pixeles_imagenes`.
-- ⬜ **Resolución:** las fotos de VAZLO miden **800×800** (muestra de 25 + 160, 2026-12-11).
-  Con el mínimo común de 1200 se eliminan todas. El perfil VAZLO sigue en 1200 hasta que
-  Gaby confirme; con 800, 160/160 pasan.
+- ✅ **Resolución:** las fotos de VAZLO miden **800×800** (muestra de 25 + 160, 2026-12-11).
+  Con el mínimo común de 1200 se eliminaban todas. Desde 2026-12-15 el perfil VAZLO usa
+  **800** (decisión de Mario; los demás proveedores siguen en 1200) y escribe Imagen1–10.
+  Kits VAZLO: ver `docs/kits-vazlo-portal.md`.
 
 Medición con el archivo real (7,249 URL): 6,718 de la carpeta VAZLO; con los SKU de las 4
 pestañas, **6,471 SKU con foto** (97% de SUSPENSION; SOPORTE, AMORTIGUADORES y CUBREPOLVO

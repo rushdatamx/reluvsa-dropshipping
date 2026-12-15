@@ -152,5 +152,8 @@ Gaby. Las URLs se copian tal cual, sin validar resolución.
 - Precio y stock del kit: hoy no se pueden calcular porque el master no trae Precio ni
   Existencias. Regla propuesta: precio = suma de las piezas × cantidad; stock = mínimo de
   (stock de la pieza ÷ cantidad).
-- Cómo publicarlos desde el portal (hoy el portal lee sólo la primera hoja del master).
-- Confirmar con Gaby que la versión -MX es la que surte VAZLO.
+- ✅ 2026-12-15: **ya se publican desde el portal** (Publicaciones masivas → VAZLO → "Kits
+  VAZLO"), con códigos KVZ permanentes y carga automática a `kit_componentes`. Este script
+  queda como referencia. Ver `docs/kits-vazlo-portal.md`.
+- ✅ 2026-12-15: VAZLO factura la versión -MX (factura FMX0092818: `7872-MX`). Falta verlo en
+  un XML.

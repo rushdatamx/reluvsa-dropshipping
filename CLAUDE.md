@@ -423,6 +423,8 @@ dropshipping-reluvsa/
 │   │   ├── parser_catalogo.py   # ⭐ MÓDULO 2: lee el catálogo + cruza contra la col Q
 │   │   │                        #   de Publicaciones ML (⚠️ los paquetes traen '&')
 │   │   ├── generador_plantilla.py # ⭐ MÓDULO 2: escribe el .xlsx de 37 columnas de ML
+│   │   ├── kits_vazlo.py        # ⭐ MÓDULO 2: Kits VAZLO (códigos KVZ permanentes,
+│   │   │                        #   Kits por revisar, carga a kit_componentes)
 │   │   ├── envio_pack.py        # ⭐ ENVIO_CUBRE_VENTA: el envío del carrito cubre a las N
 │   │   │                        #   ventas del pack (BUG A). 🔴 pack_id contra pack_id,
 │   │   │                        #   NUNCA contra num_venta (268 números ambiguos)
@@ -621,9 +623,11 @@ Convenciones:
 |---|---|---|
 | Media | **Módulo 2: costo de envío por línea** | Hoy el precio sale SIN envío (con aviso en la UI). Gaby debe dar peso/línea (~30 valores). Ver §9. |
 | Media | **Módulo 2: avisarle a Gaby lo del 13%** | ML lo cobra sobre el precio final; hoy ella publica con un método que le deja ~$15 corta por pieza. Ver §9. |
-| Media | **Módulo 2: VAZLO — validar con Gaby** | Desplegado 2026-12-03 (`master_vazlo`, commits `6b17b8f`/`1448314`). Falta: primera corrida real de Gaby (generar por línea), validar los alias de línea, confirmar la resolución de fotos (800×800, ver §9) y vigilar la memoria (~340 MB al generar las 30.8k filas; sólo rangos desde 2026-12-07). Ver `docs/master-vazlo-publicaciones-masivas.md`. |
+| Media | **Módulo 2: VAZLO — validar con Gaby** | Desplegado 2026-12-03 (`master_vazlo`, commits `6b17b8f`/`1448314`). Falta: primera corrida real de Gaby (generar por línea), validar los alias de línea, vigilar la memoria (~340 MB al generar las 30.8k filas; sólo rangos desde 2026-12-07). Ver `docs/master-vazlo-publicaciones-masivas.md`. |
 | Media | **Módulo 2: SPR — validar con Gaby** | Agregado 2026-12-15 (`master_spr`, 4 pestañas sin unificar, marca = EMPRESA por SKU, bodega SPR al final). Falta: primera corrida de Gaby, validar alias de línea/posición, fuente de fotos y vigilar memoria (~460 MB al generar las 37.4k filas). Ver `docs/master-spr-publicaciones-masivas.md`. |
-| Media | **Módulo 2: Kits VAZLO — validar con Gaby** | Generados fuera del portal el 2026-12-07 con la regla del buscador de VAZLO (kit = marca+modelo+año+cilindraje+línea, separado por versión): `kits-vazlo/KITS VAZLO.xlsx`, 12,063 KVZ (4,166 a revisar). Falta: que Gaby valide, precio/stock de kit y decidir cómo publicarlos; al publicarlos, subir la pestaña de componentes al Módulo 1. Lógica: `kits-vazlo/LOGICA-KITS-VAZLO.md`. |
+| Media | **Módulo 2: Kits VAZLO — validar con Gaby** | Integrados al portal 2026-12-15 (opción "Kits VAZLO" en Publicaciones; códigos KVZ permanentes; carga a `kit_componentes`; cruce exacto VAZLO en el matcher). Falta: primera corrida de Gaby, decidir qué hacer con los 4,166 kits por revisar, precio/stock de kit cuando el master los traiga y verificar con el primer XML de VAZLO el código facturado y si trae el # de venta. Ver `docs/kits-vazlo-portal.md`. |
+| Media | **Código diario de autorización de envíos en el portal** | La API de ML NO lo trae (verificado 2026-12-08, ambas cuentas). Plan: correo diario de ML → n8n → `POST /api/codigos-envio` → tarjeta sólo admin. Nada construido aún. Ver `docs/codigo-autorizacion-envios-n8n.md`. |
+| Media | **Stock directo a la API de AutoAzur** | Railway Pro con Static Outbound IPs (3 IPs compartidas, AutoAzur debe aprobar las 3). Falta redeploy + ticket + docs/credenciales de AutoAzur. Ver `docs/integracion-autoazur-api.md`. |
 | Baja | Rotar la password del admin `gaby@reluvsa.com` | Higiene, pendiente desde junio. |
 | Baja | Avisar por escrito al cliente | La app de ML debe quedarse en "Sin acceso" en *Publicación y sincronización* del DevCenter. |
 | Baja | UI `/mercadolibre`: columna "Procesada" | Muestra ✅ para notificaciones **descartadas** — se lee al revés. Cambiar por la etiqueta "descartada". |
@@ -837,10 +841,20 @@ I como especificaciones y cada compatibilidad con su H, con tope de 32,000 carac
 vacíos. Si traen datos, el stock se valida igual que KG. Fotos: archivo **opcional**
 `imagenes-vazlo.xlsx` (export de AutoAzur, `services/imagenes_vazlo.py`); 🔴 sólo carpeta
 `/VAZLO/` y nombre completo = SKU (nunca la regla `SKU-2`: los SKU llevan guion). J se ignora.
-Gaby consolidará todas las pestañas en la primera (2026-12-11). ⬜ Fotos de 800×800: falta
-que Gaby confirme bajar `minimo_pixeles_imagenes` del perfil VAZLO (hoy 1200).
+Gaby consolidará todas las pestañas en la primera (2026-12-11). Fotos de 800×800: el perfil
+VAZLO usa `minimo_pixeles_imagenes=800` (decisión de Mario 2026-12-15; los demás siguen en 1200)
+y escribe Imagen1–10.
 Línea base: 37,131 filas, 5,089 SKU, 30,815 publicaciones, 4,665 por corregir. Contrato en
 `docs/master-vazlo-publicaciones-masivas.md`; regresión `test_publicaciones_vazlo.py`.
+
+**Kits VAZLO (2026-12-15):** opción "Kits VAZLO" (`tipo_vazlo=kits`) con el mismo master y fotos;
+`services/kits_vazlo.py` es copia fiel del script aprobado (la regla NO se rediseña).
+🔴 **Códigos KVZ permanentes** en `kits_vazlo_codigos` (firma = línea + piezas × cantidad; nunca se
+renumera ni se reutiliza). 🔴 Los kits "¿Revisar?" van a la hoja **Kits por revisar**, nunca a
+Publicaciones. Precio/stock vacíos. Al **generar** se cargan las piezas a `kit_componentes`
+(proveedor VAZLO, código con `-MX` como factura VAZLO); si falla, la descarga falla.
+🔴 El matcher cruza VAZLO **exacto** (sólo tolera `-MX`; `1012` ≠ `1012R`). Contrato en
+`docs/kits-vazlo-portal.md`; regresión `test_kits_vazlo_portal.py`.
 
 **SPR (2026-12-15):** formato `master_spr`, código y bodega `SPR` (columna 39, **al final**; la
 plantilla tiene ahora 39 columnas). `MASIVO SPR.xlsx` se lee **tal cual, con sus 4 pestañas**
@@ -962,6 +976,7 @@ aplica a todo el archivo.
 | `docs/master-gonher-publicaciones-masivas.md` | ⭐ Antes de tocar cualquier parte del master GONHER en Publicaciones Masivas |
 | `docs/master-vazlo-publicaciones-masivas.md` | ⭐ Antes de tocar cualquier parte del master VAZLO en Publicaciones Masivas |
 | `docs/master-spr-publicaciones-masivas.md` | ⭐ Antes de tocar cualquier parte del master SPR (4 pestañas) en Publicaciones Masivas |
+| `docs/kits-vazlo-portal.md` | ⭐ Antes de tocar Kits VAZLO: códigos KVZ, hoja Kits por revisar, carga a `kit_componentes` o el cruce exacto VAZLO del matcher |
 | `docs/hallazgo-cruce-factura-venta.md` | Las 3 hipótesis descartadas del cruce |
 | `docs/limpieza-cruces-falsos-persistidos.md` | El método para corregir cruces persistidos |
 | `docs/correccion-cruces-num-venta-kim.md` | Los 110 cruces corregidos con el # del PDF |

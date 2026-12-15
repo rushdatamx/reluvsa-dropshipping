@@ -15,6 +15,7 @@
 
 | Sesión | Tema | Estado hoy |
 |---|---|---|
+| [2026-12-15 (b)](#2026-12-15-b--kits-vazlo-dentro-del-portal) | Módulo 2 + Módulo 1: Kits VAZLO en el portal | ✅ Implementado y probado localmente |
 | [2026-12-15](#2026-12-15--publicaciones-masivas-alta-del-proveedor-spr) | Módulo 2: proveedor SPR (4 pestañas) | ✅ Implementado y probado localmente |
 | [2026-12-11](#2026-12-11--publicaciones-masivas-historial-de-reportes) | Módulo 2: historial de reportes (30 días) | ✅ Implementado y probado localmente |
 | [2026-12-03](#2026-12-03--vazlo-en-publicaciones-masivas) | Módulo 2: master VAZLO | ✅ Desplegado (`6b17b8f`, `1448314`); falta validar con Gaby |
@@ -3685,6 +3686,65 @@ real con el usuario de Gaby.
 **Pendiente:** (1) Gaby confirma si acepta 800×800 → cambiar `minimo_pixeles_imagenes` del
 perfil VAZLO; (2) primera corrida con el master consolidado (generar por línea: ~370k
 publicaciones + ~131 s de validación de fotos contra el timeout de 300 s de la pantalla).
+
+## 2026-12-11 — Kits VAZLO: aprobados por RELUVSA + fotos por kit
+
+- RELUVSA vio `kits-vazlo/KITS VAZLO.xlsx` y lo aprobó. **Decisión de Mario: la regla de los
+  kits no se cuestiona.** Respaldo: `kits-vazlo/KITS VAZLO (aprobado 2026-12-07).xlsx`.
+- Pedido de Gaby: la foto de cada código. `generar_kits_vazlo.py` acepta un 3er argumento
+  opcional con `imagenes-vazlo.xlsx` y reusa `services/imagenes_vazlo.py` (misma regla que
+  el portal). Un kit lleva las fotos de sus piezas, en el orden en que se listan, con un
+  máximo de 10. Si la pieza no tiene foto con su nombre, usa la de su gemelo `-MX`.
+- Cifras: 6,199 de 11,910 piezas con foto (1 foto cada una). Kits: 5,482 con todas las
+  fotos, 252 con algunas y 6,329 sin ninguna.
+- Lo aprobado quedó idéntico celda por celda. Detalle: `kits-vazlo/LOGICA-KITS-VAZLO.md`
+  (sección Fotos).
+- **Pendiente:** fotos de las 5,711 piezas que faltan (amortiguadores, soportes de motor,
+  topes) y confirmar el mínimo de 800×800.
+
+
+## 2026-12-15 (b) — Kits VAZLO dentro del portal
+
+**Pedido:** RELUVSA aprobó el Excel de kits VAZLO el 11-dic. Faltaba poder publicarlos desde
+el portal y conciliarlos. Mario consiguió una factura de VAZLO (FMX0092818, sólo PDF):
+`No Parte = 7872-MX`. El master tiene `7872` y `7872-MX`, así que VAZLO factura la gemela -MX,
+igual que el script. La otra factura conocida (FMX0087277) traía `20-355`, que no tiene
+gemela. Conclusión: VAZLO factura el código exacto del master. "Orden Compra" trae el número
+de venta de ML en ambas facturas. **Decisión de Mario: desplegar sin esperar el XML**; si algo
+falla, el concepto queda pendiente y visible.
+
+**Diagnóstico previo (medido):**
+- Los códigos KVZ se renumeraban en cada corrida. Quitar un SKU cambiaba 3,361 códigos (28%)
+  en un caso y 11,342 (94%) en otro.
+- Con el formato de título acordado y sin abreviar, unos 15,600 títulos pasaban de 60. Con la
+  cascada (sin marca y después alias) quedan **3,032**.
+
+**Decisiones de Mario (2026-12-15):**
+- Fotos VAZLO con mínimo **800 px**, sólo para VAZLO.
+- Kits "¿Revisar?" en una hoja aparte sin publicar.
+- Carga a `kit_componentes` **al generar**; si falla, la descarga falla.
+
+**Implementación:**
+- `services/kits_vazlo.py`: copia fiel del script (idéntico con el master real: kits,
+  aplicaciones y códigos iniciales).
+- Tabla `kits_vazlo_codigos` (firma → código permanente; `BEGIN IMMEDIATE`; un código nunca se
+  reutiliza).
+- Router: `tipo_vazlo=kits` en `/analizar` (no escribe en la BD) y `/generar`.
+- Hoja "Kits por revisar" en `escribir_xlsx`. VAZLO pasa a escribir Imagen1–10.
+- Matcher: `_match_por_kit_vazlo` hace el cruce exacto (sólo tolera `-MX`). El desempate entre
+  kits se extrajo a `_elegir_venta_kit`. Para VAZLO, el camino general sólo ve relaciones sin
+  proveedor.
+- Historial: la etiqueta Kits/Individuales ahora sólo aparece en AG y VAZLO. Antes salía en
+  todos los proveedores porque el frontend siempre manda `tipo_ag`.
+
+**Verificación:**
+- `test_kits_vazlo_portal.py`: casos Cavalier, Sentra, Jetta y Figo; estabilidad de códigos;
+  hojas del libro; analizar sin escritura; carga con el proveedor VAZLO; matcher `7872`/`7872-MX`
+  cruzan, `1012`↛`1012R` y `1002`↛`6451002` no cruzan; paridad con el script.
+- Resto de suites: sin regresiones. Las 7 que fallan ya fallaban antes (fixtures viejos sin
+  `cuenta_ml` y otras).
+- E2E con TestClient y el master real: analizar 13 s; generar una línea 14–16 s; ~385 MB;
+  12,063 códigos y 29,701 relaciones; 138/138 fotos válidas con 800 px.
 
 ## 2026-12-15 — Publicaciones masivas: alta del proveedor SPR
 

@@ -291,6 +291,17 @@ CREATE TABLE IF NOT EXISTS plantillas_ml (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS kits_vazlo_codigos (
+    -- 🔴 Códigos KVZ PERMANENTES de los kits VAZLO (docs/kits-vazlo-portal.md).
+    -- firma = LÍNEA|sku×cant,... (las piezas del kit). Una firma conserva su código para
+    -- siempre y un código nunca se reutiliza: si se renumerara, un KVZ ya publicado en ML
+    -- y cargado en kit_componentes pasaría a ser OTRO juego de piezas sin que nadie lo note.
+    firma      TEXT PRIMARY KEY,
+    codigo     TEXT NOT NULL UNIQUE,
+    linea      TEXT,
+    creado_en  TEXT
+);
+
 CREATE TABLE IF NOT EXISTS kit_componentes (
     -- Tabla puente kit -> componentes. El SKU del kit (ej. 'KIT0337') es un código
     -- sintético de RELUVSA que NO existe en ninguna factura: el proveedor factura los

@@ -110,9 +110,10 @@ PERFILES: Dict[str, PerfilCatalogo] = {
         # Fotos desde el export de AutoAzur (services/imagenes_vazlo.py). El
         # contenedor es compartido: el lector exige además la carpeta /VAZLO/.
         dominios_imagenes=("stoautoazurprod.blob.core.windows.net",),
-        # ⬜ Las fotos de VAZLO miden 800×800 (muestra 2026-12-11). Pendiente
-        # que Gaby confirme si se acepta bajar este mínimo para VAZLO.
-        minimo_pixeles_imagenes=1200,
+        # Las fotos de VAZLO (AutoAzur) miden 800×800: con 1200 se vaciaban todas.
+        # Decisión de Mario 2026-12-15: mínimo 800 SÓLO para VAZLO (piezas y kits);
+        # los demás proveedores siguen en 1200.
+        minimo_pixeles_imagenes=800,
     ),
     # SPR — 'MASIVO SPR.xlsx', 4 pestañas unidas por PRODUCTO (lector propio
     # en parser_catalogo._leer_master_spr). La marca de ML sale de EMPRESA por

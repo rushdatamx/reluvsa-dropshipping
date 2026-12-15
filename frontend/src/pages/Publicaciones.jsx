@@ -67,6 +67,9 @@ export default function Publicaciones() {
   const [envioPendiente, setEnvioPendiente] = useState(false);
   const [proveedor, setProveedor] = useState('KG');
   const [tipoAg, setTipoAg] = useState('kits');
+  // VAZLO: piezas individuales o Kits VAZLO (docs/kits-vazlo-portal.md).
+  const [tipoVazlo, setTipoVazlo] = useState('individuales');
+  const esKitsVazlo = proveedor === 'VAZLO' && tipoVazlo === 'kits';
   const [catalogo, setCatalogo] = useState(null);
   const [publicacionesML, setPublicacionesML] = useState(null);
   const [imagenesCauplas, setImagenesCauplas] = useState(null);
@@ -141,7 +144,8 @@ export default function Publicaciones() {
     if (!catalogo) return;
     setCargando(true); setError(null); setAnalisis(null); setLineasSel([]); setSistemasSel([]);
     try {
-      const { data } = await pubAnalizar(proveedor, catalogo, publicacionesML, imagenesCauplas, imagenesAg, tipoAg, imagenesVazlo);
+      const { data } = await pubAnalizar(proveedor, catalogo, publicacionesML, imagenesCauplas, imagenesAg, tipoAg, imagenesVazlo,
+        proveedor === 'VAZLO' ? tipoVazlo : '');
       setAnalisis(data);
     } catch (err) {
       setError(err.response?.data?.detail || 'No pude analizar el catálogo.');
@@ -162,13 +166,14 @@ export default function Publicaciones() {
         imagenes_ag: imagenesAg,
         imagenes_vazlo: imagenesVazlo,
         tipo_ag: tipoAg,
+        tipo_vazlo: proveedor === 'VAZLO' ? tipoVazlo : null,
         lineas: lineasSel.length ? JSON.stringify(lineasSel) : '',
         sistemas: sistemasSel.length ? JSON.stringify(sistemasSel) : '',
         solo_faltantes: true,
         ...config,
       });
       const { data } = respuesta;
-      descargarBlob(data, `publicaciones_${proveedor.toLowerCase()}.xlsx`);
+      descargarBlob(data, `publicaciones_${proveedor.toLowerCase()}${esKitsVazlo ? '_kits' : ''}.xlsx`);
       cargarReportes();
       const revisadas = Number(respuesta.headers['x-imagenes-revisadas'] || 0);
       if (revisadas) {
@@ -253,6 +258,17 @@ export default function Publicaciones() {
               <select value={tipoAg} onChange={(e) => { setTipoAg(e.target.value); setCatalogo(null); setAnalisis(null); }} className={inputCls}>
                 <option value="kits">Kits AG</option>
                 <option value="individuales">Productos individuales AG</option>
+              </select>
+            </Campo>
+          )}
+
+          {proveedor === 'VAZLO' && (
+            <Campo label="Qué quieres publicar" hint={tipoVazlo === 'kits'
+              ? 'Kits armados con la regla aprobada por RELUVSA (mismo master y mismas fotos)'
+              : 'Una publicación por pieza y rango de años'}>
+              <select value={tipoVazlo} onChange={(e) => { setTipoVazlo(e.target.value); setAnalisis(null); setLineasSel([]); }} className={inputCls}>
+                <option value="individuales">Piezas individuales VAZLO</option>
+                <option value="kits">Kits VAZLO</option>
               </select>
             </Campo>
           )}
@@ -394,6 +410,25 @@ export default function Publicaciones() {
               {analisis.fotos ? 'Las fotos salen del archivo de fotos VAZLO.' : 'Sin archivo de fotos, las imágenes se capturan a mano.'}
             </div>
           )}
+          {analisis.formato === 'kits_vazlo' && analisis.kits && (
+            <div className="mb-3 p-3 bg-notion-bg rounded-lg text-xs text-notion-text-secondary space-y-1">
+              <p>
+                <strong>{analisis.kits.total.toLocaleString('es-MX')} kits</strong> armados con la regla aprobada
+                (marca + modelo + año + cilindraje + línea, separados por versión). Cada kit conserva su código KVZ
+                para siempre{analisis.kits.codigos_nuevos ? `; ${analisis.kits.codigos_nuevos.toLocaleString('es-MX')} códigos nuevos se registrarán al generar` : ''}.
+              </p>
+              <p>
+                <strong>{analisis.kits.por_revisar.toLocaleString('es-MX')} kits por revisar</strong> ({analisis.kits.publicaciones_por_revisar.toLocaleString('es-MX')} publicaciones)
+                traen dos piezas posibles en una misma posición: van a la hoja «Kits por revisar», no a Publicaciones.
+                {' '}{analisis.kits.titulos_por_corregir.toLocaleString('es-MX')} títulos pasan de 60 caracteres y van a «Títulos por corregir».
+              </p>
+              <p>
+                Precio y Cantidad quedan vacíos (el master no los trae). Fotos: {analisis.kits.kits_con_todas.toLocaleString('es-MX')} kits con
+                todas, {analisis.kits.kits_con_algunas.toLocaleString('es-MX')} con algunas y {analisis.kits.kits_sin_foto.toLocaleString('es-MX')} sin foto.
+                Al generar, las piezas de cada kit se cargan al Módulo 1 para que las facturas de VAZLO crucen.
+              </p>
+            </div>
+          )}
           {analisis.formato === 'master_spr' && (
             <div className="mb-3 p-3 bg-notion-bg rounded-lg text-xs text-notion-text-secondary">
               SPR lee las 4 pestañas del archivo sin unificarlas: Aplicaciones genera una publicación por
@@ -412,13 +447,13 @@ export default function Publicaciones() {
 
           {analisis.fotos && (
             <div className="mb-3 p-3 bg-blue-50 text-blue-900 rounded-lg text-xs">
-              <strong>Fotos {analisis.formato === 'master_ag' ? 'AG' : analisis.formato === 'master_vazlo' ? 'VAZLO' : 'CAUPLAS'}:</strong> {analisis.fotos.skus_con_fotos.toLocaleString('es-MX')} SKU con fotos,
+              <strong>Fotos {analisis.formato === 'master_ag' ? 'AG' : ['master_vazlo', 'kits_vazlo'].includes(analisis.formato) ? 'VAZLO' : 'CAUPLAS'}:</strong> {analisis.fotos.skus_con_fotos.toLocaleString('es-MX')} SKU con fotos,
               {' '}{analisis.fotos.urls_detectadas.toLocaleString('es-MX')} URLs detectadas y
               {' '}{analisis.fotos.urls_validas.toLocaleString('es-MX')} cruzadas.
               {' '}{analisis.fotos.urls_omitidas.toLocaleString('es-MX')} omitidas
               {' '}({analisis.fotos.urls_sin_match.toLocaleString('es-MX')} sin match{analisis.fotos.urls_otra_carpeta ? `, ${analisis.fotos.urls_otra_carpeta.toLocaleString('es-MX')} de otras carpetas` : ''}) y
               {' '}{analisis.fotos.sku_master_sin_foto.toLocaleString('es-MX')} SKU del master sin foto.
-              <span className="block mt-1">Las URLs se validarán al descargar: HTTPS, {analisis.formato === 'master_ag' ? 'bucket autorizado' : analisis.formato === 'master_vazlo' ? 'almacenamiento de AutoAzur' : 'ImageKit'}, archivo de imagen y mínimo {(analisis.fotos.minimo_pixeles || 1200)}×{(analisis.fotos.minimo_pixeles || 1200)}.</span>
+              <span className="block mt-1">Las URLs se validarán al descargar: HTTPS, {analisis.formato === 'master_ag' ? 'bucket autorizado' : ['master_vazlo', 'kits_vazlo'].includes(analisis.formato) ? 'almacenamiento de AutoAzur' : 'ImageKit'}, archivo de imagen y mínimo {(analisis.fotos.minimo_pixeles || 1200)}×{(analisis.fotos.minimo_pixeles || 1200)}.</span>
             </div>
           )}
 
@@ -452,7 +487,7 @@ export default function Publicaciones() {
                           ? 'bg-reluvsa-black text-reluvsa-yellow border-reluvsa-black'
                           : 'bg-white border-notion-border hover:bg-notion-bg'}`}>
                 {lineasSel.includes(linea) && <Check size={12} className="inline mr-1" />}
-                {linea} <span className="opacity-60">({piezas} SKU · {compatibilidades ?? piezas} compat. · {publicaciones_faltantes ?? piezas} pub.)</span>
+                {linea} <span className="opacity-60">({piezas} {analisis.formato === 'kits_vazlo' ? 'kits' : 'SKU'} · {compatibilidades ?? piezas} compat. · {publicaciones_faltantes ?? piezas} pub.)</span>
               </button>
             ))}
           </div>

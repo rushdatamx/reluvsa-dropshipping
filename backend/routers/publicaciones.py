@@ -31,6 +31,7 @@ from services.generador_plantilla import (
 from services.imagenes_cauplas import asignar_imagenes_cauplas, leer_imagenes_cauplas
 from services.imagenes_ag import asignar_imagenes_ag, leer_imagenes_ag
 from services.imagenes_vazlo import asignar_imagenes_vazlo, leer_imagenes_vazlo
+from services import kits_vazlo
 from services.parser_catalogo import (cruzar, cruzar_variantes, leer_catalogo_detallado,
                                       leer_publicaciones, leer_skus_publicados)
 from services.perfiles_catalogo import perfil_de, proveedores_soportados
@@ -178,6 +179,136 @@ def listar_proveedores_soportados(_=Depends(require_admin)):
 # 🔴 analizar y generar son `def`, NO `async def`: hacen trabajo de CPU pesado
 # (VAZLO ~128k variantes) y en el event loop trababan todo el portal, login
 # incluido (2026-12-04). Con `def`, FastAPI los corre en un hilo aparte.
+# --- Kits VAZLO (docs/kits-vazlo-portal.md) ----------------------------------
+
+def _es_kits_vazlo(perfil, tipo_vazlo) -> bool:
+    """`tipo_vazlo` = individuales | kits; vacío = individuales (llamadas antiguas)."""
+    tipo = (tipo_vazlo or "").strip().lower()
+    if tipo and tipo not in {"individuales", "kits"}:
+        raise HTTPException(status_code=400, detail="La opción de catálogo VAZLO no es válida.")
+    if tipo == "kits" and perfil.codigo_bodega != "VAZLO":
+        raise HTTPException(status_code=400, detail="Los kits sólo aplican para VAZLO.")
+    return tipo == "kits"
+
+
+def _preparar_kits_vazlo(ruta_cat, imagenes_vazlo):
+    """Lee el master, arma los kits (regla aprobada) y cruza las fotos por pieza."""
+    try:
+        filas_master, descartadas, a_mx = kits_vazlo.leer_master(ruta_cat)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not filas_master:
+        raise HTTPException(status_code=400, detail="El master VAZLO no trae filas con años válidos.")
+    kits, aplica = kits_vazlo.generar(filas_master)
+    if not kits:
+        raise HTTPException(status_code=400, detail="Con este master no se arma ningún kit.")
+    fotos, resumen_fotos = {}, None
+    if imagenes_vazlo:
+        skus = {f["sku"] for f in filas_master}
+        galerias, resumen_fotos = _leer_fotos_vazlo_skus(imagenes_vazlo, skus | set(a_mx))
+        fotos = kits_vazlo.fotos_por_pieza(galerias, skus, a_mx)
+    return filas_master, descartadas, kits, aplica, fotos, resumen_fotos
+
+
+def _leer_fotos_vazlo_skus(archivo: UploadFile, skus):
+    ruta = _guardar_tmp(archivo)
+    try:
+        return leer_imagenes_vazlo(ruta, skus)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    finally:
+        ruta.unlink(missing_ok=True)
+
+
+def _cruce_publicadas(filas, ruta_pub):
+    if not ruta_pub:
+        return filas, 0, 0
+    try:
+        publicados = leer_publicaciones(ruta_pub)
+    except Exception:
+        raise HTTPException(status_code=400, detail=("No pude leer el reporte de Publicaciones de "
+                                                     "Mercado Libre. Debe ser el Excel que descargas de ML."))
+    cruce = cruzar_variantes(filas, publicados)
+    return cruce["pendientes"], len(cruce["existentes"]), cruce["deduplicadas"]
+
+
+def _analizar_kits_vazlo(perfil, ruta_cat, ruta_pub, imagenes_vazlo):
+    """Sólo cuenta. 🔴 No escribe en la BD: los códigos nuevos se muestran provisionales y
+    se registran hasta generar la plantilla."""
+    filas_master, descartadas, kits, aplica, fotos, resumen_fotos = _preparar_kits_vazlo(
+        ruta_cat, imagenes_vazlo)
+    with get_db() as conn:
+        codigos = kits_vazlo.codigos_provisionales(conn, kits)
+        nuevos = len({kits_vazlo.firma(k) for k in kits} - set(kits_vazlo.codigos_existentes(conn)))
+    res = kits_vazlo.filas_publicacion(kits, aplica, codigos, fotos)
+    pendientes, existentes, dedup = _cruce_publicadas(res.filas, ruta_pub)
+    faltantes_por_linea = Counter(f.linea for f in pendientes)
+    por_linea = []
+    for linea, st in sorted(res.por_linea.items()):
+        por_linea.append({"linea": linea, "producto": linea, "piezas": st["kits"],
+                          "compatibilidades": st["publicaciones"] + st["titulos_por_corregir"],
+                          "kits_por_revisar": st["kits_por_revisar"],
+                          "publicaciones": st["publicaciones"],
+                          "publicaciones_faltantes": faltantes_por_linea.get(linea, 0)})
+    piezas = {s for comps, _ in kits.values() for s in comps}
+    return {
+        "proveedor": "VAZLO", "formato": "kits_vazlo", "cruce_realizado": ruta_pub is not None,
+        "filas_master": len(filas_master) + descartadas, "total_catalogo": len(kits),
+        "sku_unicos": len(kits), "compatibilidades_validas": len(res.filas) + len(res.titulos_por_corregir),
+        "compatibilidades_invalidas": descartadas, "duplicados_descartados": 0,
+        "precio_presente": False, "sku_sin_precio": 0, "sku_precio_inconsistente": 0,
+        "variantes_estimadas": len(res.filas), "variantes_existentes": existentes,
+        "variantes_faltantes": len(pendientes), "variantes_deduplicadas": res.deduplicadas + dedup,
+        "variantes_excluidas": len(res.titulos_por_corregir), "publicaciones_estimadas": len(pendientes),
+        "ya_publicadas": existentes, "faltantes": len(pendientes), "aplicaciones_truncadas": 0,
+        "envio_pendiente": envio_pendiente(), "errores_total": 0, "errores": [],
+        "por_linea": por_linea, "por_sistema": [],
+        "kits": {"total": len(kits), "por_revisar": sum(1 for _, alt in kits.values() if alt),
+                 "publicaciones_por_revisar": len(res.por_revisar),
+                 "titulos_por_corregir": len(res.titulos_por_corregir),
+                 "piezas_distintas": len(piezas), "codigos_nuevos": nuevos,
+                 **kits_vazlo.resumen_fotos(kits, fotos)},
+        **({"fotos": {**resumen_fotos, "minimo_pixeles": perfil.minimo_pixeles_imagenes}}
+           if resumen_fotos is not None else {}),
+    }
+
+
+def _generar_kits_vazlo(ruta_cat, ruta_pub, imagenes_vazlo, lineas, descripcion_base, categoria_ml):
+    """Asigna los KVZ permanentes, carga kit -> piezas al Módulo 1 y arma las filas.
+
+    🔴 La carga al Módulo 1 NO es accesoria (a diferencia del historial): un kit publicado
+    sin sus piezas en kit_componentes deja sus facturas sin cruzar. Si falla, la descarga
+    falla con un mensaje claro.
+    """
+    _, _, kits, aplica, fotos, resumen_fotos = _preparar_kits_vazlo(ruta_cat, imagenes_vazlo)
+    elegidas = None
+    if lineas.strip():
+        try:
+            elegidas = [str(l) for l in json.loads(lineas)]
+        except (ValueError, TypeError):
+            raise HTTPException(status_code=400, detail="El filtro de líneas no es una lista válida.")
+    try:
+        with get_db() as conn:
+            proveedor_id = kits_vazlo.proveedor_id_vazlo(conn)
+            if proveedor_id is None:
+                raise RuntimeError("No existe el proveedor VAZLO en la base de datos.")
+            codigos = kits_vazlo.asignar_codigos(conn, kits)
+            kits_vazlo.cargar_componentes(conn, kits, codigos, proveedor_id)
+    except Exception:
+        logger.exception("No se pudieron registrar los kits VAZLO")
+        raise HTTPException(status_code=500, detail=(
+            "No pude registrar los códigos de los kits ni sus piezas para el Módulo 1, así que "
+            "no generé la plantilla (sin esas piezas las facturas de VAZLO no cruzarían). "
+            "Intenta de nuevo; si se repite, avísale a soporte."))
+    res = kits_vazlo.filas_publicacion(kits, aplica, codigos, fotos, elegidas or None, descripcion_base)
+    filas, _, _ = _cruce_publicadas(res.filas, ruta_pub)
+    if not filas and not res.titulos_por_corregir and not res.por_revisar:
+        raise HTTPException(status_code=400, detail="No quedaron kits por publicar con esos filtros.")
+    config = ConfiguracionProveedor(codigo_bodega="VAZLO", descripcion_base=descripcion_base,
+                                    marca=kits_vazlo.MARCA_KITS, categoria_ml=categoria_ml)
+    return filas, res.titulos_por_corregir, res.por_revisar, resumen_fotos, config
+
+
 @router.post("/analizar")
 def analizar(
     codigo_bodega: str = Form(...),
@@ -187,6 +318,7 @@ def analizar(
     imagenes_ag: UploadFile = File(None),
     imagenes_vazlo: UploadFile = File(None),
     tipo_ag: str = Form(""),
+    tipo_vazlo: str = Form(""),
     _=Depends(require_admin),
 ):
     """Lee el catálogo y lo cruza contra lo ya publicado.
@@ -211,6 +343,8 @@ def analizar(
     ruta_pub = _guardar_tmp(publicaciones_ml) if publicaciones_ml else None
 
     try:
+        if _es_kits_vazlo(perfil, tipo_vazlo):
+            return _analizar_kits_vazlo(perfil, ruta_cat, ruta_pub, imagenes_vazlo)
         lectura = _leer_o_400(ruta_cat, perfil)
         if perfil.codigo_bodega == "AG": _validar_tipo_ag(lectura, tipo_ag)
         piezas = lectura.piezas
@@ -336,6 +470,7 @@ def generar(
     imagenes_ag: UploadFile = File(None),
     imagenes_vazlo: UploadFile = File(None),
     tipo_ag: str = Form(""),
+    tipo_vazlo: str = Form(""),
     descripcion_base: str = Form(""),
     marca: str = Form(""),
     categoria_ml: str = Form(""),
@@ -366,117 +501,124 @@ def generar(
     ruta_pub = _guardar_tmp(publicaciones_ml) if publicaciones_ml else None
 
     try:
-        lectura = _leer_o_400(ruta_cat, perfil)
-        if perfil.codigo_bodega == "AG": _validar_tipo_ag(lectura, tipo_ag)
-        piezas = lectura.piezas
-        if lectura.formato == "master_kims" and (not math.isfinite(tipo_cambio_usd) or tipo_cambio_usd <= 0):
-            raise HTTPException(status_code=400, detail="El tipo de cambio USD debe ser mayor que cero.")
-        galerias_cauplas = None
-        resumen_fotos = None
-        if perfil.codigo_bodega == "CAUPLAS":
-            try:
-                galerias_cauplas, resumen_fotos = leer_imagenes_cauplas(
-                    imagenes_cauplas.file.read(), (p["clave"] for p in piezas))
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc))
-        galerias_ag = None
-        if perfil.codigo_bodega == "AG":
-            ruta_fotos_ag = _guardar_tmp(imagenes_ag)
-            try:
-                galerias_ag, resumen_fotos = leer_imagenes_ag(ruta_fotos_ag, (p["clave"] for p in piezas),
-                    exact_only=any(p.get("tipo_ag") == "combos" for p in piezas))
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc))
-            finally:
-                ruta_fotos_ag.unlink(missing_ok=True)
-        galerias_vazlo = None
-        if perfil.codigo_bodega == "VAZLO" and imagenes_vazlo:
-            galerias_vazlo, resumen_fotos = _leer_fotos_vazlo(imagenes_vazlo, piezas)
-
-        if ruta_pub and solo_faltantes and lectura.formato == "legado":
-            publicados = leer_skus_publicados(ruta_pub)
-            piezas = cruzar(piezas, publicados)["piezas_faltantes"]
-
-        # `lineas` se conserva por compatibilidad con el frontend/API, pero en el
-        # master su valor es exclusivamente Producto (RADIADOR, BOMBA DE AGUA...).
-        if lineas.strip():
-            try:
-                elegidas = {l.strip().upper() for l in json.loads(lineas)}
-            except (ValueError, TypeError):
-                raise HTTPException(status_code=400, detail="El filtro de líneas no es una lista válida.")
-            if elegidas:
-                if lectura.formato in FORMATOS_PRODUCTO_POR_COMPAT:
-                    filtradas = []
-                    for pieza in piezas:
-                        campo = "linea" if lectura.formato == "master_gonher" else "producto"
-                        compatibilidades = [c for c in pieza.get("compatibilidades", [])
-                                            if (c.get(campo) or "").upper() in elegidas]
-                        if compatibilidades:
-                            copia = dict(pieza)
-                            copia["compatibilidades"] = compatibilidades
-                            filtradas.append(copia)
-                    piezas = filtradas
-                else:
-                    piezas = [p for p in piezas if (p["linea"] or "").upper() in elegidas]
-
-        if sistemas.strip():
-            if lectura.formato != "master_kims":
-                raise HTTPException(status_code=400, detail="El filtro de sistemas sólo aplica para KIMS.")
-            try:
-                sistemas_json = json.loads(sistemas)
-                if not isinstance(sistemas_json, list): raise TypeError
-                sistemas_elegidos = {s.strip().upper() for s in sistemas_json if isinstance(s, str)}
-            except (ValueError, TypeError):
-                raise HTTPException(status_code=400, detail="El filtro de sistemas no es una lista válida.")
-            if sistemas_elegidos:
-                piezas = [p for p in piezas if sistemas_elegidos &
-                          {s.upper() for s in p.get("sistemas", [])}]
-
-        if not piezas:
-            raise HTTPException(
-                status_code=400,
-                detail="No quedaron piezas por publicar con esos filtros.",
-            )
-
-        config = ConfiguracionProveedor(
-            codigo_bodega=codigo_bodega,
-            descripcion_base=descripcion_base,
-            marca=marca or perfil.marca_ml,
-            categoria_ml=categoria_ml,
-            tipo_cambio_usd=tipo_cambio_usd,
-            params_precio=ParametrosPrecio(
-                iva=iva, utilidad=utilidad, comision_ml=comision_ml,
-                envio_default=envio,
-            ),
-        )
-
-        titulos_por_corregir = []
-        if lectura.formato in FORMATOS_MASTER:
-            filas, reporte_titulos = generar_filas_con_reporte(piezas, config)
-            titulos_por_corregir = [e for e in reporte_titulos["exclusiones"]
-                                     if e.get("motivo") == "Título excede 60 caracteres"]
+        kits_por_revisar = None
+        if _es_kits_vazlo(perfil, tipo_vazlo):
+            filas, titulos_por_corregir, kits_por_revisar, resumen_fotos, config = _generar_kits_vazlo(
+                ruta_cat, ruta_pub if solo_faltantes else None, imagenes_vazlo, lineas, descripcion_base,
+                categoria_ml)
         else:
-            filas = generar_filas(piezas, config)
-        if galerias_cauplas is not None:
-            asignar_imagenes_cauplas(filas + [e["fila_publicacion"] for e in titulos_por_corregir], galerias_cauplas)
-        if galerias_ag is not None:
-            asignar_imagenes_ag(filas + [e["fila_publicacion"] for e in titulos_por_corregir], galerias_ag)
-        if galerias_vazlo is not None:
-            asignar_imagenes_vazlo(filas + [e["fila_publicacion"] for e in titulos_por_corregir], galerias_vazlo)
-        if ruta_pub and solo_faltantes and lectura.formato in FORMATOS_MASTER:
-            filas = cruzar_variantes(filas, leer_publicaciones(ruta_pub))["pendientes"]
-        if not filas and not titulos_por_corregir:
-            raise HTTPException(
-                status_code=400,
-                detail=("Ninguna pieza tiene aplicaciones utilizables: todas vienen "
-                        "cortadas en el catálogo del proveedor. Pídele el archivo completo."),
+            lectura = _leer_o_400(ruta_cat, perfil)
+            if perfil.codigo_bodega == "AG": _validar_tipo_ag(lectura, tipo_ag)
+            piezas = lectura.piezas
+            if lectura.formato == "master_kims" and (not math.isfinite(tipo_cambio_usd) or tipo_cambio_usd <= 0):
+                raise HTTPException(status_code=400, detail="El tipo de cambio USD debe ser mayor que cero.")
+            galerias_cauplas = None
+            resumen_fotos = None
+            if perfil.codigo_bodega == "CAUPLAS":
+                try:
+                    galerias_cauplas, resumen_fotos = leer_imagenes_cauplas(
+                        imagenes_cauplas.file.read(), (p["clave"] for p in piezas))
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail=str(exc))
+            galerias_ag = None
+            if perfil.codigo_bodega == "AG":
+                ruta_fotos_ag = _guardar_tmp(imagenes_ag)
+                try:
+                    galerias_ag, resumen_fotos = leer_imagenes_ag(ruta_fotos_ag, (p["clave"] for p in piezas),
+                        exact_only=any(p.get("tipo_ag") == "combos" for p in piezas))
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail=str(exc))
+                finally:
+                    ruta_fotos_ag.unlink(missing_ok=True)
+            galerias_vazlo = None
+            if perfil.codigo_bodega == "VAZLO" and imagenes_vazlo:
+                galerias_vazlo, resumen_fotos = _leer_fotos_vazlo(imagenes_vazlo, piezas)
+
+            if ruta_pub and solo_faltantes and lectura.formato == "legado":
+                publicados = leer_skus_publicados(ruta_pub)
+                piezas = cruzar(piezas, publicados)["piezas_faltantes"]
+
+            # `lineas` se conserva por compatibilidad con el frontend/API, pero en el
+            # master su valor es exclusivamente Producto (RADIADOR, BOMBA DE AGUA...).
+            if lineas.strip():
+                try:
+                    elegidas = {l.strip().upper() for l in json.loads(lineas)}
+                except (ValueError, TypeError):
+                    raise HTTPException(status_code=400, detail="El filtro de líneas no es una lista válida.")
+                if elegidas:
+                    if lectura.formato in FORMATOS_PRODUCTO_POR_COMPAT:
+                        filtradas = []
+                        for pieza in piezas:
+                            campo = "linea" if lectura.formato == "master_gonher" else "producto"
+                            compatibilidades = [c for c in pieza.get("compatibilidades", [])
+                                                if (c.get(campo) or "").upper() in elegidas]
+                            if compatibilidades:
+                                copia = dict(pieza)
+                                copia["compatibilidades"] = compatibilidades
+                                filtradas.append(copia)
+                        piezas = filtradas
+                    else:
+                        piezas = [p for p in piezas if (p["linea"] or "").upper() in elegidas]
+
+            if sistemas.strip():
+                if lectura.formato != "master_kims":
+                    raise HTTPException(status_code=400, detail="El filtro de sistemas sólo aplica para KIMS.")
+                try:
+                    sistemas_json = json.loads(sistemas)
+                    if not isinstance(sistemas_json, list): raise TypeError
+                    sistemas_elegidos = {s.strip().upper() for s in sistemas_json if isinstance(s, str)}
+                except (ValueError, TypeError):
+                    raise HTTPException(status_code=400, detail="El filtro de sistemas no es una lista válida.")
+                if sistemas_elegidos:
+                    piezas = [p for p in piezas if sistemas_elegidos &
+                              {s.upper() for s in p.get("sistemas", [])}]
+
+            if not piezas:
+                raise HTTPException(
+                    status_code=400,
+                    detail="No quedaron piezas por publicar con esos filtros.",
+                )
+
+            config = ConfiguracionProveedor(
+                codigo_bodega=codigo_bodega,
+                descripcion_base=descripcion_base,
+                marca=marca or perfil.marca_ml,
+                categoria_ml=categoria_ml,
+                tipo_cambio_usd=tipo_cambio_usd,
+                params_precio=ParametrosPrecio(
+                    iva=iva, utilidad=utilidad, comision_ml=comision_ml,
+                    envio_default=envio,
+                ),
             )
+
+            titulos_por_corregir = []
+            if lectura.formato in FORMATOS_MASTER:
+                filas, reporte_titulos = generar_filas_con_reporte(piezas, config)
+                titulos_por_corregir = [e for e in reporte_titulos["exclusiones"]
+                                         if e.get("motivo") == "Título excede 60 caracteres"]
+            else:
+                filas = generar_filas(piezas, config)
+            if galerias_cauplas is not None:
+                asignar_imagenes_cauplas(filas + [e["fila_publicacion"] for e in titulos_por_corregir], galerias_cauplas)
+            if galerias_ag is not None:
+                asignar_imagenes_ag(filas + [e["fila_publicacion"] for e in titulos_por_corregir], galerias_ag)
+            if galerias_vazlo is not None:
+                asignar_imagenes_vazlo(filas + [e["fila_publicacion"] for e in titulos_por_corregir], galerias_vazlo)
+            if ruta_pub and solo_faltantes and lectura.formato in FORMATOS_MASTER:
+                filas = cruzar_variantes(filas, leer_publicaciones(ruta_pub))["pendientes"]
+            if not filas and not titulos_por_corregir:
+                raise HTTPException(
+                    status_code=400,
+                    detail=("Ninguna pieza tiene aplicaciones utilizables: todas vienen "
+                            "cortadas en el catálogo del proveedor. Pídele el archivo completo."),
+                )
 
         # Toda URL se valida contra los hosts explícitos del perfil proveedor.
         imagenes = {"revisadas": 0, "validas": 0, "eliminadas": 0,
                     "no_disponibles": 0, "resolucion_insuficiente": 0,
                     "dominio_no_autorizado": 0, "formato_no_verificable": 0}
-        filas_con_imagenes = filas + [e["fila_publicacion"] for e in titulos_por_corregir]
+        filas_con_imagenes = (filas + [e["fila_publicacion"] for e in titulos_por_corregir]
+                              + [f for f, _ in (kits_por_revisar or [])])
         if any(any(isinstance(url, str) and url.strip() for url in fila.imagenes) for fila in filas_con_imagenes):
             try:
                 # El endpoint ya corre en un hilo aparte (def, no async def).
@@ -487,8 +629,10 @@ def generar(
 
         fd, destino = tempfile.mkstemp(suffix=".xlsx", dir=TMP_DIR)
         Path(destino).unlink(missing_ok=True)
-        escribir_xlsx(filas, config, destino, titulos_por_corregir=titulos_por_corregir)
-        nombre_archivo = f"publicaciones_{codigo_bodega.lower()}_{len(filas)}.xlsx"
+        escribir_xlsx(filas, config, destino, titulos_por_corregir=titulos_por_corregir,
+                      kits_por_revisar=kits_por_revisar)
+        sufijo = "_kits" if kits_por_revisar is not None else ""
+        nombre_archivo = f"publicaciones_{codigo_bodega.lower()}{sufijo}_{len(filas)}.xlsx"
 
         # Historial (últimos 30 días). 🔴 Es accesorio: si falla, la descarga sigue.
         ruta_servir, reporte_id = Path(destino), None
@@ -501,7 +645,11 @@ def generar(
         try:
             with get_db() as conn:
                 registro = registrar_reporte(conn, destino, user, {
-                    "codigo_bodega": codigo_bodega, "tipo_ag": tipo_ag,
+                    "codigo_bodega": codigo_bodega,
+                    # Etiqueta del historial: sólo AG y VAZLO tienen dos opciones (el
+                    # frontend manda tipo_ag aunque el proveedor no sea AG).
+                    "tipo_ag": (tipo_ag if perfil.codigo_bodega == "AG" else
+                                tipo_vazlo if perfil.codigo_bodega == "VAZLO" else ""),
                     "nombre_archivo": nombre_archivo,
                     "publicaciones": len(filas), "titulos_por_corregir": len(titulos_por_corregir),
                     "catalogo_nombre": catalogo.filename,

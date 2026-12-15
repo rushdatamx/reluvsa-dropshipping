@@ -462,6 +462,58 @@ def _desempatar_por_pedido(conn, proveedor_id: int, codigo: str, matches: list, 
     return None
 
 
+CODIGO_BODEGA_VAZLO = "VAZLO"
+
+
+def _es_proveedor_vazlo(conn, proveedor_id: int) -> bool:
+    r = conn.execute("SELECT codigo_bodega FROM proveedores WHERE id = ?", (proveedor_id,)).fetchone()
+    return bool(r) and (r["codigo_bodega"] or "").strip().upper() == CODIGO_BODEGA_VAZLO
+
+
+def _codigos_vazlo(codigo: str) -> tuple:
+    """'7872-MX' / '7872MX' / '7872' -> las 3 grafías de la MISMA pieza.
+
+    VAZLO factura el código exacto del master y, en las gemelas, la versión -MX
+    (factura FMX0092818: '7872-MX'). Se acepta también sin sufijo por si el XML lo
+    omite; es la ÚNICA tolerancia: nada de substring ni tokens."""
+    texto = " ".join((codigo or "").upper().split())
+    base = re.sub(r"-?MX$", "", texto)
+    return (base, base + "-MX", base + "MX") if base else ()
+
+
+def _match_por_kit_vazlo(conn, proveedor_id: int, codigo: str, descripcion: str = "",
+                         fecha_factura: Optional[str] = None,
+                         codigos_factura=None) -> Optional[dict]:
+    """Paso de kits para VAZLO: el componente debe ser EXACTAMENTE el código facturado
+    (salvo el sufijo -MX). Mismas guardas que el camino general: pieza no cubierta en la
+    venta, filtro/orden por fecha y, entre kits distintos, desempate o None."""
+    variantes = _codigos_vazlo(codigo)
+    if not variantes:
+        return None
+    f_sql, f_par = _filtro_fecha(fecha_factura)
+    o_sql, o_par = _orden_candidatas(fecha_factura)
+    candidatos = conn.execute(
+        f"""SELECT v.num_venta, v.titulo, v.sku, kc.componente_codigo
+           FROM ventas_ml v
+           JOIN envios_colecta e ON {ENVIO_CUBRE_VENTA}
+           JOIN kit_componentes kc ON kc.kit_sku = UPPER(TRIM(v.sku))
+           WHERE e.proveedor_id = ? AND kc.proveedor_id = ?
+             AND UPPER(TRIM(kc.componente_codigo)) IN (?, ?, ?)
+             {f_sql}
+           {o_sql}
+           LIMIT 2000""",
+        (proveedor_id, proveedor_id, *variantes, *f_par, *o_par),
+    ).fetchall()
+    vistos, matches = set(), []
+    for c in candidatos:
+        if c["num_venta"] in vistos:
+            continue
+        vistos.add(c["num_venta"])
+        if not _componente_ya_cubierto(conn, c["num_venta"], codigo):
+            matches.append(c)
+    return _elegir_venta_kit(conn, proveedor_id, codigo, descripcion, matches, codigos_factura)
+
+
 def _match_por_kit(conn, proveedor_id: int, codigo: str,
                    descripcion: str = "",
                    fecha_factura: Optional[str] = None,
@@ -512,6 +564,20 @@ def _match_por_kit(conn, proveedor_id: int, codigo: str,
     if not codigo:
         return None
 
+    # 🔴 VAZLO (kits KVZ generados por el portal, docs/kits-vazlo-portal.md): cruce
+    # EXACTO, sin substring ni tokens. 923 de las 11,910 piezas de kits VAZLO caben
+    # dentro de otra distinta ('1012' ⊂ '1012R', '1002' ⊂ '6451002'): con substring la
+    # factura caería en el kit equivocado. Las relaciones VAZLO sin proveedor (Excel de
+    # kits de Gaby) siguen el camino de siempre, pero sin ver las del portal.
+    es_vazlo = _es_proveedor_vazlo(conn, proveedor_id)
+    if es_vazlo:
+        exacto = _match_por_kit_vazlo(conn, proveedor_id, codigo, descripcion,
+                                      fecha_factura, codigos_factura)
+        if exacto is not None:
+            return exacto
+    alcance = "kc.proveedor_id IS NULL" if es_vazlo else "(kc.proveedor_id IS NULL OR kc.proveedor_id = ?)"
+    alcance_par = () if es_vazlo else (proveedor_id,)
+
     # ⭐ (0) Los conceptos de un MISMO pedido van a la MISMA venta. Si un hermano ya se
     # cruzó, este concepto lo sigue — siempre que la venta sea del proveedor, contenga
     # este componente y no lo tenga cubierto ya. Es lo que impide que las 2 mangueras de
@@ -525,8 +591,8 @@ def _match_por_kit(conn, proveedor_id: int, codigo: str,
                JOIN envios_colecta e ON {ENVIO_CUBRE_VENTA}
                JOIN kit_componentes kc ON kc.kit_sku = UPPER(TRIM(v.sku))
                WHERE v.num_venta = ? AND e.proveedor_id = ?
-                 AND (kc.proveedor_id IS NULL OR kc.proveedor_id = ?)""",
-            (hermana, proveedor_id, proveedor_id),
+                 AND {alcance}""",
+            (hermana, proveedor_id, *alcance_par),
         ):
             if _componente_cruza(_tokens_componente(f["componente_codigo"]), cod_tokens_h):
                 return {"num_venta": hermana,
@@ -546,7 +612,7 @@ def _match_por_kit(conn, proveedor_id: int, codigo: str,
            FROM ventas_ml v
            JOIN envios_colecta e ON {ENVIO_CUBRE_VENTA}
            JOIN kit_componentes kc ON kc.kit_sku = UPPER(TRIM(v.sku))
-           WHERE e.proveedor_id = ? AND (kc.proveedor_id IS NULL OR kc.proveedor_id = ?)
+           WHERE e.proveedor_id = ? AND {alcance}
              AND ( kc.componente_codigo = ?
                    OR ( LENGTH(TRIM(kc.componente_codigo)) >= 4
                         AND ( ? LIKE '%' || kc.componente_codigo || '%'
@@ -554,7 +620,7 @@ def _match_por_kit(conn, proveedor_id: int, codigo: str,
              {f_sql}
            {o_sql}
            LIMIT 50""",
-        (proveedor_id, proveedor_id, codigo, codigo, codigo, *f_par, *o_par),
+        (proveedor_id, *alcance_par, codigo, codigo, codigo, *f_par, *o_par),
     ).fetchall()
     for cand in candidatas_txt:
         if not _componente_ya_cubierto(conn, cand["num_venta"], codigo):
@@ -573,11 +639,11 @@ def _match_por_kit(conn, proveedor_id: int, codigo: str,
            FROM ventas_ml v
            JOIN envios_colecta e ON {ENVIO_CUBRE_VENTA}
            JOIN kit_componentes kc ON kc.kit_sku = UPPER(TRIM(v.sku))
-           WHERE e.proveedor_id = ? AND (kc.proveedor_id IS NULL OR kc.proveedor_id = ?)
+           WHERE e.proveedor_id = ? AND {alcance}
              {f_sql}
            {o_sql}
            LIMIT 2000""",
-        (proveedor_id, proveedor_id, *f_par, *o_par),
+        (proveedor_id, *alcance_par, *f_par, *o_par),
     ).fetchall()
 
     # Ya vienen ordenados por fecha desc: el primero de cada venta gana el desempate
@@ -596,6 +662,14 @@ def _match_por_kit(conn, proveedor_id: int, codigo: str,
             vistos.add(c["num_venta"])
             matches.append(c)
 
+    return _elegir_venta_kit(conn, proveedor_id, codigo, descripcion, matches, codigos_factura)
+
+
+def _elegir_venta_kit(conn, proveedor_id: int, codigo: str, descripcion: str,
+                      matches: list, codigos_factura=None) -> Optional[dict]:
+    """Elige entre las ventas-kit candidatas (ya filtradas: contienen el componente y no
+    lo tienen cubierto). Extraído de `_match_por_kit` para que el cruce EXACTO de VAZLO
+    use el mismo desempate: pedido -> descripción -> si no hay ganador claro, None."""
     if not matches:
         return None
 

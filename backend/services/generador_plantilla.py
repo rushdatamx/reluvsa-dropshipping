@@ -29,6 +29,7 @@ from typing import List, Optional
 
 import openpyxl
 from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
 
 from services.aplicaciones_kg import Aplicacion, parse_aplicaciones
 from services.perfiles_catalogo import PerfilCatalogo
@@ -48,6 +49,10 @@ COLUMNAS = [
     "Canal(mercadolibre,mshops,ambos)",
     "AG", "CAUPLAS", "KG", "KIM", "MATRIZ", "VAZLO", "GONHER", "DIFIRSA", "SPR",
 ]
+
+# Imagen1–10 completas; KG y el resto conservan su contrato de Imagen1–5. VAZLO usa
+# 10 porque una galería de kit junta las fotos de varias piezas (docs/kits-vazlo-portal.md).
+BODEGAS_10_IMAGENES = {"CAUPLAS", "AG", "VAZLO"}
 
 # Las 9 bodegas del final: el stock va en la columna del proveedor, 0 en las demás.
 # 🔴 Una bodega nueva se agrega AL FINAL; nunca se mueven las anteriores.
@@ -1144,8 +1149,12 @@ def generar_filas(piezas, config: ConfiguracionProveedor,
 
 
 def escribir_xlsx(filas: List[FilaPublicacion], config: ConfiguracionProveedor,
-                  destino, titulos_por_corregir=None) -> int:
-    """Escribe el .xlsx listo para subir a ML."""
+                  destino, titulos_por_corregir=None, kits_por_revisar=None) -> int:
+    """Escribe el .xlsx listo para subir a ML.
+
+    `kits_por_revisar` (sólo Kits VAZLO): lista de (FilaPublicacion, detalle). Va a la
+    hoja "Kits por revisar", NUNCA a Publicaciones (docs/kits-vazlo-portal.md).
+    """
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Publicaciones"
@@ -1172,7 +1181,7 @@ def escribir_xlsx(filas: List[FilaPublicacion], config: ConfiguracionProveedor,
         ws.cell(f, idx["Descripcion"], fila.descripcion).alignment = Alignment(wrap_text=True)
         ws.cell(f, idx["Marca"], fila.marca or config.marca)
         ws.cell(f, idx["Modelo"], fila.sku)
-        limite_imagenes = 10 if bodega in {"CAUPLAS", "AG"} else 5
+        limite_imagenes = 10 if bodega in BODEGAS_10_IMAGENES else 5
         for numero, imagen in enumerate(fila.imagenes[:limite_imagenes], 1):
             if imagen: ws.cell(f, idx[f"Imagen{numero}"], imagen)
 
@@ -1207,6 +1216,19 @@ def escribir_xlsx(filas: List[FilaPublicacion], config: ConfiguracionProveedor,
         for col, ancho in (("A", 58), ("M", 60), ("L", 18)):
             pendientes.column_dimensions[col].width = ancho
 
+    if kits_por_revisar is not None:
+        revisar = wb.create_sheet("Kits por revisar")
+        col_detalle = len(COLUMNAS) + 1
+        for col, nombre in enumerate(COLUMNAS + ["DETALLE A REVISAR"], 1):
+            revisar.cell(1, col, nombre).font = encabezado
+        for numero_fila, (fila, detalle) in enumerate(kits_por_revisar, 2):
+            _escribir_fila_publicacion(revisar, numero_fila, fila, config, idx, bodega)
+            revisar.cell(numero_fila, col_detalle, detalle).alignment = Alignment(wrap_text=True)
+        revisar.freeze_panes = "A2"
+        for col, ancho in (("A", 58), ("M", 60), ("L", 18)):
+            revisar.column_dimensions[col].width = ancho
+        revisar.column_dimensions[get_column_letter(col_detalle)].width = 70
+
     wb.save(destino)
     return len(filas)
 
@@ -1221,7 +1243,7 @@ def _escribir_fila_publicacion(ws, numero_fila, fila, config, idx, bodega):
     ws.cell(numero_fila, idx["Descripcion"], fila.descripcion).alignment = Alignment(wrap_text=True)
     ws.cell(numero_fila, idx["Marca"], fila.marca or config.marca)
     ws.cell(numero_fila, idx["Modelo"], fila.sku)
-    limite_imagenes = 10 if bodega in {"CAUPLAS", "AG"} else 5
+    limite_imagenes = 10 if bodega in BODEGAS_10_IMAGENES else 5
     for numero, imagen in enumerate(fila.imagenes[:limite_imagenes], 1):
         if imagen:
             ws.cell(numero_fila, idx[f"Imagen{numero}"], imagen)
