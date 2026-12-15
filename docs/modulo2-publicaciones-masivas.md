@@ -44,6 +44,15 @@ anterior se borra con su archivo. Compartido entre admins, muestra quién lo gen
 - Tamaño medido: 2,353 publicaciones VAZLO ≈ 450 KB (VAZLO completo ≈ 6 MB).
 - Regresión: `backend/scripts/test_historial_publicaciones.py` (30/30).
 
+## Actualización 2026-12-15 — master SPR (4 pestañas)
+
+SPR (marcas Partech, Rodatech y Shark) tiene el formato `master_spr`, despachado por
+proveedor. `MASIVO SPR.xlsx` **no se unifica**: APLICACIONES genera las publicaciones,
+PROPIEDADES aporta especificaciones, costo y stock, y OEMS/CONVERSIONES van a la
+descripción. La marca sale de EMPRESA por SKU. La plantilla gana la bodega `SPR` como
+columna 39, al final, sin mover las anteriores. Contrato y línea base:
+`docs/master-spr-publicaciones-masivas.md`.
+
 ## Actualización 2026-12-03 — master VAZLO
 
 VAZLO tiene ahora el formato independiente `master_vazlo`, despachado por proveedor (sólo la

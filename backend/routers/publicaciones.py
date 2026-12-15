@@ -45,7 +45,7 @@ router = APIRouter(prefix="/api/publicaciones", tags=["publicaciones"])
 
 # Formatos master: generan una fila por variante y cruzan SKU + título.
 FORMATOS_MASTER = {"master_kg", "master_cauplas", "master_kims", "master_gonher",
-                   "master_ag", "master_difrisa", "master_vazlo"}
+                   "master_ag", "master_difrisa", "master_vazlo", "master_spr"}
 # Formatos cuyo Producto vive en CADA compatibilidad (un SKU puede tener varios).
 FORMATOS_PRODUCTO_POR_COMPAT = {"master_cauplas", "master_gonher", "master_vazlo"}
 
@@ -93,7 +93,7 @@ def _leer_o_400(ruta, perfil):
             detail="No pude leer este archivo como Excel. Verifica que sea el catálogo del proveedor.",
         )
     if not resultado.piezas:
-        if resultado.formato in {"master_difrisa", "master_vazlo"}:
+        if resultado.formato in {"master_difrisa", "master_vazlo", "master_spr"}:
             motivos = Counter(error.get("motivo", "Registro inválido") for error in resultado.errores)
             detalle = "; ".join(f"{motivo}: {cantidad}" for motivo, cantidad in motivos.most_common(4))
             raise HTTPException(status_code=400, detail=(
@@ -117,7 +117,7 @@ def _leer_o_400(ruta, perfil):
         )
     formato_esperado = {"AG": "master_ag", "CAUPLAS": "master_cauplas", "KIM": "master_kims",
                         "GONHER": "master_gonher", "DIFIRSA": "master_difrisa",
-                        "VAZLO": "master_vazlo"}.get(perfil.codigo_bodega)
+                        "VAZLO": "master_vazlo", "SPR": "master_spr"}.get(perfil.codigo_bodega)
     if formato_esperado and resultado.formato != formato_esperado:
         raise HTTPException(
             status_code=400,

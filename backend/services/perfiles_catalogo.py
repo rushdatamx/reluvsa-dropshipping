@@ -114,6 +114,19 @@ PERFILES: Dict[str, PerfilCatalogo] = {
         # que Gaby confirme si se acepta bajar este mínimo para VAZLO.
         minimo_pixeles_imagenes=1200,
     ),
+    # SPR — 'MASIVO SPR.xlsx', 4 pestañas unidas por PRODUCTO (lector propio
+    # en parser_catalogo._leer_master_spr). La marca de ML sale de EMPRESA por
+    # SKU (Partech / Rodatech / Shark), por eso marca_ml va vacía. Índices de
+    # la pestaña APLICACIONES como contrato físico. Sin fotos por ahora.
+    "SPR": PerfilCatalogo(
+        codigo_bodega="SPR", nombre_hoja="APLICACIONES", fila_header=1,
+        col_clave=2,             # C  'PRODUCTO' (el SKU)
+        col_linea=1,             # B  'LÍNEA'
+        col_aplicaciones=5,      # F  'MODELO'
+        col_precio_costo=5,      # PROPIEDADES F 'Precio' (costo sin IVA, MXN)
+        anclas_header=("empresa", "linea", "producto", "marca", "modelo", "anos", "motor"),
+        marca_ml="",
+    ),
     "DIFIRSA": PerfilCatalogo(
         codigo_bodega="DIFIRSA", nombre_hoja=None, fila_header=1,
         col_clave=7, col_linea=0, col_aplicaciones=1, col_precio_costo=16,

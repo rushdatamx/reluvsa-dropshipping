@@ -837,6 +837,270 @@ def _leer_master_vazlo(ws) -> ResultadoCatalogo:
                              sku_unicos_master=len(grupos))
 
 
+# --- SPR (Partech / Rodatech / Shark) -----------------------------------------
+# El master llega en 4 pestañas unidas por PRODUCTO (= SKU). Contrato:
+# docs/master-spr-publicaciones-masivas.md. APLICACIONES genera las
+# publicaciones; PROPIEDADES da especificaciones + costo + stock; OEMS y
+# CONVERSIONES sólo alimentan la descripción (opcionales).
+SPR_HUELLAS = {
+    "aplicaciones": {"empresa", "linea", "producto", "marca", "modelo", "anos", "motor"},
+    "propiedades": {"empresa", "linea", "producto", "nombre", "valor"},
+    "oems": {"empresa", "linea", "producto", "ensambladora", "codigo"},
+    "conversiones": {"empresa", "linea", "producto", "marca", "codigo"},
+}
+SPR_OBLIGATORIAS = ("aplicaciones", "propiedades")
+# Atributos de APLICACIONES que, si no vienen en '-', se agregan a la
+# compatibilidad dentro de la descripción (nunca al título).
+SPR_ATRIBUTOS = (("bodystyle", "{}"), ("mecanismo valvular", "{}"), ("combustible", "{}"),
+                 ("traccion", "{}"), ("transmision", "{}"), ("aspirado", "{}"),
+                 ("velocidades", "{} vel."), ("valvulas", "{} válvulas"), ("cod. motor", "motor {}"),
+                 ("desc. corta (shorttype)", "{}"), ("sist. combustible", "{}"), ("opciones", "{}"),
+                 ("rin frontal", "rin del. {}"), ("rin trasero", "rin tras. {}"),
+                 ("plataforma auto", "plataforma {}"))
+
+
+def _vacio_spr(valor) -> bool:
+    """'-', vacío y los '#N/A' de Excel cuentan como dato ausente."""
+    texto = _texto(valor)
+    return texto.strip("- ") == "" or texto.upper().startswith("#N/A")
+
+
+def _headers_spr(ws):
+    return [_normalizar(c) for c in next(ws.iter_rows(min_row=1, max_row=1, values_only=True), ())]
+
+
+def _hojas_spr(wb):
+    """Ubica las 4 pestañas por nombre y, si se renombraron, por su huella.
+
+    La huella de CONVERSIONES está contenida en APLICACIONES (ambas traen
+    MARCA), así que se exige además que no tenga MODELO.
+    """
+    hojas, headers = {}, {}
+    for ws in wb.worksheets:
+        headers[ws.title] = set(_headers_spr(ws))
+    for ws in wb.worksheets:
+        nombre = _normalizar(ws.title)
+        if nombre in SPR_HUELLAS and nombre not in hojas and SPR_HUELLAS[nombre] <= headers[ws.title]:
+            hojas[nombre] = ws
+    for ws in wb.worksheets:
+        if ws in hojas.values():
+            continue
+        h = headers[ws.title]
+        for tipo, huella in SPR_HUELLAS.items():
+            if tipo in hojas or not huella <= h:
+                continue
+            if tipo == "conversiones" and "modelo" in h:
+                continue
+            hojas[tipo] = ws
+            break
+    return hojas
+
+
+def _parece_spr(wb) -> bool:
+    return "aplicaciones" in _hojas_spr(wb)
+
+
+def _costo_spr(valor):
+    """Costo sin IVA: número o texto '$1,051.13'. '#N/A' o vacío -> None."""
+    if _vacio_spr(valor):
+        return None
+    if isinstance(valor, (int, float)) and not isinstance(valor, bool):
+        return _numero_positivo(valor)
+    texto = _texto(valor).replace("$", "").replace(",", "").strip()
+    return _numero_positivo(texto) if re.fullmatch(r"\d+(?:\.\d+)?", texto) else "invalido"
+
+
+def _anios_spr(valor):
+    """'1999-2000' · '2007' · '2000-2003,2007-2008' -> [(inicio, fin), ...].
+
+    Devuelve None si algún tramo es inválido: la fila completa se reporta.
+    """
+    tramos = []
+    for parte in _texto(valor).split(","):
+        m = re.fullmatch(r"\s*(\d{4})\s*(?:-\s*(\d{4}))?\s*", parte)
+        if not m:
+            return None
+        inicio = int(m.group(1))
+        fin = int(m.group(2) or inicio)
+        if not (1900 <= inicio <= fin <= 2100):
+            return None
+        tramos.append((inicio, fin))
+    return tramos or None
+
+
+def _motor_spr(valor) -> str:
+    """'L3 1.6L (1618CC)' -> 'L3 1.6L'; '-' -> ''. Varios motores se conservan."""
+    if _vacio_spr(valor):
+        return ""
+    texto = re.sub(r"\s*\(\s*\d+\s*CC\s*\)", "", _texto(valor), flags=re.IGNORECASE)
+    return " ".join(texto.split()).strip(" -/")
+
+
+def _leer_master_spr(wb) -> ResultadoCatalogo:
+    hojas = _hojas_spr(wb)
+    faltan = [t.upper() for t in SPR_OBLIGATORIAS if t not in hojas]
+    if faltan:
+        raise ValueError("El master SPR debe traer las pestañas " + " y ".join(faltan)
+                         + " (con EMPRESA, LÍNEA y PRODUCTO).")
+    errores = []
+
+    def mapa(ws):
+        return {h: i for i, h in reversed(list(enumerate(_headers_spr(ws)))) if h}
+
+    def filas(ws):
+        for n, row in enumerate(ws.iter_rows(min_row=2, values_only=True), 2):
+            if any(_texto(v) for v in row):
+                yield n, row
+
+    def celda(row, idx, clave):
+        i = idx.get(clave)
+        return row[i] if i is not None and i < len(row) else None
+
+    # PROPIEDADES: especificaciones + costo + stock por SKU.
+    ws = hojas["propiedades"]
+    idx = mapa(ws)
+    i_precio = next((idx[a] for a in ("precio", "costo") if a in idx), None)
+    i_stock = next((idx[a] for a in ("existencias", "stock") if a in idx), None)
+    if i_precio is None or i_stock is None:
+        raise ValueError("La pestaña PROPIEDADES de SPR debe traer las columnas Precio y Existencias.")
+    especificaciones, costos, registros_stock = {}, {}, {}
+    for n, row in filas(ws):
+        sku = _texto(celda(row, idx, "producto"))
+        if not sku:
+            continue
+        clave = sku.upper()
+        nombre, valor = _texto(celda(row, idx, "nombre")), _texto(celda(row, idx, "valor"))
+        if nombre and not _vacio_spr(valor):
+            _agregar_unico(especificaciones.setdefault(clave, []), f"{nombre}: {valor}")
+        costos.setdefault(clave, []).append(_costo_spr(row[i_precio] if i_precio < len(row) else None))
+        stock_raw = row[i_stock] if i_stock < len(row) else None
+        stock, motivo = _stock_entero(stock_raw)
+        if motivo and _texto(stock_raw).upper().startswith("#N/A"):
+            motivo = "Existencias #N/A en PROPIEDADES"
+        registros_stock.setdefault(clave, []).append({"fila": n, "clave": sku, "stock": stock, "motivo": motivo})
+
+    def agrupar(tipo, columna):
+        grupos = {}
+        if tipo not in hojas:
+            return grupos
+        ws = hojas[tipo]
+        idx = mapa(ws)
+        for _n, row in filas(ws):
+            sku, codigo = _texto(celda(row, idx, "producto")), _texto(celda(row, idx, "codigo"))
+            if not sku or _vacio_spr(codigo):
+                continue
+            grupo = _texto(celda(row, idx, columna))
+            grupo = "" if _vacio_spr(grupo) else grupo.upper()
+            codigos = grupos.setdefault(sku.upper(), {}).setdefault(grupo, [])
+            if codigo not in codigos:
+                codigos.append(codigo)
+        return grupos
+
+    oems = agrupar("oems", "ensambladora")
+    conversiones = agrupar("conversiones", "marca")
+
+    # APLICACIONES: una compatibilidad por tramo de años.
+    ws = hojas["aplicaciones"]
+    idx = mapa(ws)
+    grupos = {}
+    filas_master = validas = invalidas = duplicados = 0
+    for n, row in filas(ws):
+        filas_master += 1
+        empresa = _texto(celda(row, idx, "empresa"))
+        linea = _texto(celda(row, idx, "linea"))
+        sku = _texto(celda(row, idx, "producto"))
+        armadora, modelo = _texto(celda(row, idx, "marca")), _texto(celda(row, idx, "modelo"))
+        err = {"clave": sku, "armadora": armadora, "modelo": modelo, "anio": celda(row, idx, "anos")}
+        if not sku or not linea:
+            invalidas += 1
+            errores.append(_error(n, err, "Falta PRODUCTO (SKU) o LÍNEA"))
+            continue
+        if _normalizar(linea) == _normalizar(empresa):
+            # Repuestos/accesorios (empaques, medidores) sin línea de producto.
+            invalidas += 1
+            errores.append(_error(n, err, "LÍNEA inválida: trae el nombre de la empresa (repuesto o accesorio)"))
+            continue
+        if _vacio_spr(armadora) or _vacio_spr(modelo):
+            invalidas += 1
+            errores.append(_error(n, err, "Compatibilidad incompleta (MARCA/MODELO)"))
+            continue
+        tramos = _anios_spr(celda(row, idx, "anos"))
+        if tramos is None:
+            invalidas += 1
+            errores.append(_error(n, err, "Años de compatibilidad inválidos"))
+            continue
+        clave = sku.upper()
+        grupo = grupos.setdefault(clave, {
+            "clave": sku, "producto": linea, "linea": linea, "marca": empresa,
+            "formato": "master_spr", "compatibilidades": [], "filas_origen": [],
+            "especificaciones": especificaciones.get(clave, []),
+            "oems": oems.get(clave, {}), "conversiones": conversiones.get(clave, {}), "_vistos": {},
+        })
+        grupo["filas_origen"].append(n)
+        posicion = _texto(celda(row, idx, "posicion"))
+        posicion = "" if _vacio_spr(posicion) else posicion
+        notas = []
+        for campo, formato in SPR_ATRIBUTOS:
+            valor = celda(row, idx, campo)
+            if not _vacio_spr(valor):
+                notas.append(formato.format(_texto(valor)))
+        if not _vacio_spr(celda(row, idx, "notas")):
+            notas.append(_texto(celda(row, idx, "notas")))
+        nota = ", ".join(notas)
+        for inicio, fin in tramos:
+            compat = {"armadora": armadora, "modelo": modelo, "motor": _motor_spr(celda(row, idx, "motor")),
+                      "posicion": posicion, "producto": linea, "linea": linea,
+                      "inicio": inicio, "fin": fin, "fila": n, "notas": []}
+            llave = tuple(_normalizar(compat[k]) for k in ("armadora", "modelo", "motor", "posicion")) + (inicio, fin)
+            existente = grupo["_vistos"].get(llave)
+            if existente is not None:
+                duplicados += 1
+                _agregar_unico(existente["notas"], nota)
+                continue
+            _agregar_unico(compat["notas"], nota)
+            grupo["_vistos"][llave] = compat
+            grupo["compatibilidades"].append(compat)
+            validas += 1
+
+    # PROPIEDADES repite Existencias en cada propiedad del SKU: se reporta
+    # UNA vez por SKU y motivo, no una por renglón.
+    reportados = set()
+
+    def error_stock(registro, motivo):
+        if (registro["clave"].upper(), motivo) not in reportados:
+            reportados.add((registro["clave"].upper(), motivo))
+            errores.append(_error(registro["fila"], {"clave": registro["clave"]}, motivo))
+
+    stocks, excluidos = _stocks_por_sku({k: v for k, v in registros_stock.items() if k in grupos},
+                                        error_stock)
+    piezas, sin_precio, inconsistentes = [], 0, 0
+    for clave, p in grupos.items():
+        p.pop("_vistos")
+        if clave not in registros_stock:
+            errores.append(_error(p["filas_origen"][0], {"clave": p["clave"]},
+                                  "SKU sin fila en PROPIEDADES: no hay precio ni existencias"))
+            continue
+        if clave in excluidos:
+            continue
+        distintos = set(costos.get(clave, []))
+        p["stock"] = stocks[clave]
+        p["costo"] = None
+        if len(distintos) == 1 and None not in distintos and "invalido" not in distintos:
+            p["costo"] = next(iter(distintos))
+        else:
+            sin_precio += 1
+            if len(distintos - {None, "invalido"}) > 1:
+                inconsistentes += 1
+            motivo = ("Precio vacío o #N/A: se publica sin precio" if distintos <= {None} else
+                      "Precio inválido o inconsistente: se publica sin precio")
+            errores.append(_error(p["filas_origen"][0], {"clave": p["clave"]}, motivo))
+        piezas.append(p)
+    return ResultadoCatalogo(piezas, "master_spr", filas_master, validas, invalidas,
+                             duplicados_descartados=duplicados, precio_presente=True,
+                             sku_sin_precio=sin_precio, sku_precio_inconsistente=inconsistentes,
+                             errores=errores, sku_unicos_master=len(grupos))
+
+
 def _leer_master_kims(ws) -> ResultadoCatalogo:
     valido, columnas = _headers_kims(ws)
     if not valido:
@@ -1374,6 +1638,11 @@ def leer_catalogo_detallado(ruta, perfil: PerfilCatalogo) -> ResultadoCatalogo:
             # VAZLO: sólo la primera pestaña. Va antes que AG porque el master
             # AG trae una columna 'VAZLO' (equivalencias).
             return _leer_master_vazlo(wb.worksheets[0])
+        if perfil.codigo_bodega == "SPR":
+            # SPR: 4 pestañas (APLICACIONES, PROPIEDADES, OEMS, CONVERSIONES).
+            return _leer_master_spr(wb)
+        if _parece_spr(wb):
+            raise ValueError("Este archivo parece ser el master de SPR; selecciona SPR como proveedor.")
         if _parece_vazlo(wb.worksheets[0]):
             raise ValueError("Este archivo parece ser el master de VAZLO; selecciona VAZLO como proveedor.")
         hoja_ag = _hoja_ag(wb)

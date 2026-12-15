@@ -15,6 +15,7 @@
 
 | Sesión | Tema | Estado hoy |
 |---|---|---|
+| [2026-12-15](#2026-12-15--publicaciones-masivas-alta-del-proveedor-spr) | Módulo 2: proveedor SPR (4 pestañas) | ✅ Implementado y probado localmente |
 | [2026-12-11](#2026-12-11--publicaciones-masivas-historial-de-reportes) | Módulo 2: historial de reportes (30 días) | ✅ Implementado y probado localmente |
 | [2026-12-03](#2026-12-03--vazlo-en-publicaciones-masivas) | Módulo 2: master VAZLO | ✅ Desplegado (`6b17b8f`, `1448314`); falta validar con Gaby |
 | [2026-10-19](#2026-10-19--difirsa-facturas-conciliación-por-referencia-y-reparto) | DIFIRSA: facturas y reparto de cantidades | ✅ Implementado; requiere despliegue |
@@ -3684,3 +3685,23 @@ real con el usuario de Gaby.
 **Pendiente:** (1) Gaby confirma si acepta 800×800 → cambiar `minimo_pixeles_imagenes` del
 perfil VAZLO; (2) primera corrida con el master consolidado (generar por línea: ~370k
 publicaciones + ~131 s de validación de fotos contra el timeout de 300 s de la pantalla).
+
+## 2026-12-15 — Publicaciones masivas: alta del proveedor SPR
+
+- **Pedido de Gaby (2026-12-14):** SPR mandó `MASIVO SPR.xlsx` con 4 pestañas (PROPIEDADES,
+  OEMS, CONVERSIONES, APLICACIONES); preguntó si hay que unificarlas. **No:** se unen por
+  PRODUCTO y el portal las lee tal cual.
+- **Decisiones de Mario:** marca = EMPRESA por SKU (Partech/Rodatech/Shark); Precio = costo
+  sin IVA; bodega nueva `SPR` al final de la plantilla (39 columnas); fotos vacías por ahora;
+  años como VAZLO (un tramo = una publicación con el rango completo).
+- **Hallazgos del archivo:** 243 SKU con Existencias `#N/A` (y casi todos con Precio `#N/A`)
+  → excluidos; 48 SKU sin PROPIEDADES → excluidos; 24 filas con LÍNEA = EMPRESA (repuestos y
+  accesorios) → excluidas; precios mitad número y mitad texto `$1,051.13`; AÑOS con varios
+  tramos separados por coma; MOTOR con `(1618CC)`.
+- **Resultado medido:** 5,467 SKU utilizables, 37,394 publicaciones, 2,036 títulos por
+  corregir (sobre todo compatibilidades con varios motores). ~460 MB de pico local al generar todo.
+- **Pruebas:** `test_publicaciones_spr.py` 46/46; las suites de AG, CAUPLAS, DIFIRSA, GONHER,
+  KIMS, masivas y VAZLO se ajustaron a la columna 39 y pasan. E2E con TestClient: `/analizar`
+  200, `/generar` 200 filtrando por línea, el master SPR con KG elegido → 400.
+- **Pendiente:** validación de Gaby (alias de línea/posición), fuente de fotos SPR, costo de
+  envío por línea. Contrato: `docs/master-spr-publicaciones-masivas.md`.

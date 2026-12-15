@@ -184,7 +184,7 @@ p100 = next(f for f in f_datos if f.sku == "P100")
 check("precio = calcular_precio(100)", p100.precio == calcular_precio(100, "SOPORTE DE MOTOR"))
 
 # --- XLSX -----------------------------------------------------------------
-check("38 columnas intactas", len(COLUMNAS) == 38 and COLUMNAS[35] == "VAZLO")
+check("39 columnas intactas", len(COLUMNAS) == 39 and COLUMNAS[35] == "VAZLO")
 out = tempfile.NamedTemporaryFile(suffix=".xlsx", delete=False); out.close()
 pvac = next(f for f in f_datos if f.sku == "PVAC")
 sin_stock = acura[0]

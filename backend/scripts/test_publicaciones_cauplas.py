@@ -63,8 +63,8 @@ def guardar(wb):
 
 
 print("\n=== 1. PERFIL Y DETECCIÓN ===")
-check("proveedores actuales incluyen DIFIRSA",
-      proveedores_soportados() == ["AG", "CAUPLAS", "DIFIRSA", "GONHER", "KG", "KIM", "VAZLO"])
+check("proveedores actuales incluyen DIFIRSA y SPR",
+      proveedores_soportados() == ["AG", "CAUPLAS", "DIFIRSA", "GONHER", "KG", "KIM", "SPR", "VAZLO"])
 check("la marca predeterminada de CAUPLAS es editable desde CAUPLAS",
       perfil_de("CAUPLAS").marca_ml == "CAUPLAS")
 check("CAUPLAS sólo autoriza fotos de ImageKit",
@@ -202,8 +202,8 @@ check("las variantes del mismo SKU conservan idéntica galería",
 escribir_xlsx(filas, cfg, salida.name)
 wo = openpyxl.load_workbook(salida.name, data_only=True); so = wo.active
 encabezados = [c.value for c in so[1]]; idx = {h: i + 1 for i, h in enumerate(encabezados)}
-check("plantilla conserva las columnas previas y agrega DIFIRSA",
-      encabezados == COLUMNAS and len(encabezados) == 38 and encabezados[-1] == "DIFIRSA")
+check("plantilla conserva las columnas previas (DIFIRSA y luego SPR al final)",
+      encabezados == COLUMNAS and len(encabezados) == 39 and encabezados[-2:] == ["DIFIRSA", "SPR"])
 check("CAUPLAS escribe hasta diez imágenes y conserva posición",
       so.cell(2, idx["Imagen1"]).value == "https://ik.imagekit.io/cauplas/500.jpg" and
       so.cell(2, idx["Imagen2"]).value == "https://ik.imagekit.io/cauplas/500-2.jpg" and

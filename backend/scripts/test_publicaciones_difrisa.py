@@ -37,7 +37,7 @@ filas, _ = generar_filas_con_reporte(lectura.piezas, ConfiguracionProveedor(codi
 assert len(filas) == 3 and all(f.marca == "Engine Fil" and f.precio is None for f in filas)
 assert "EQ-A" in filas[0].descripcion and "OEM-2" in filas[0].descripcion
 assert all(f.stock is None and f.imagenes == [] for f in filas)
-assert len(COLUMNAS) == 38 and COLUMNAS[37] == "DIFIRSA"
+assert len(COLUMNAS) == 39 and COLUMNAS[37] == "DIFIRSA" and COLUMNAS[38] == "SPR"
 out = tempfile.NamedTemporaryFile(suffix=".xlsx", delete=False); out.close()
 escribir_xlsx(filas[:1], ConfiguracionProveedor(codigo_bodega="DIFIRSA"), out.name)
 salida = openpyxl.load_workbook(out.name, data_only=True); os.unlink(out.name)

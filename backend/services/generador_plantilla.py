@@ -46,11 +46,12 @@ COLUMNAS = [
     "Imagen6", "Imagen7", "Imagen8", "Imagen9", "Imagen10",
     "UPC", "Marca", "Talla", "Color", "Modelo",
     "Canal(mercadolibre,mshops,ambos)",
-    "AG", "CAUPLAS", "KG", "KIM", "MATRIZ", "VAZLO", "GONHER", "DIFIRSA",
+    "AG", "CAUPLAS", "KG", "KIM", "MATRIZ", "VAZLO", "GONHER", "DIFIRSA", "SPR",
 ]
 
-# Las 8 bodegas del final: el stock va en la columna del proveedor, 0 en las demás.
-BODEGAS = ["AG", "CAUPLAS", "KG", "KIM", "MATRIZ", "VAZLO", "GONHER", "DIFIRSA"]
+# Las 9 bodegas del final: el stock va en la columna del proveedor, 0 en las demás.
+# 🔴 Una bodega nueva se agrega AL FINAL; nunca se mueven las anteriores.
+BODEGAS = ["AG", "CAUPLAS", "KG", "KIM", "MATRIZ", "VAZLO", "GONHER", "DIFIRSA", "SPR"]
 
 # Las constantes que Gaby marcó en AMARILLO PURO: siempre van iguales.
 # "Envio Gratis" no pertenece aquí: se deriva del precio final de cada fila.
@@ -566,6 +567,116 @@ def _describir_vazlo(pieza, config):
     return armar(usados, len(compatibles) - len(usados))
 
 
+# --- SPR (docs/master-spr-publicaciones-masivas.md) ---------------------------
+# Alias de línea: sólo se usan si el nombre completo no cabe en 60 (sin marca).
+# ⬜ Propuesta técnica pendiente de validar con Gaby.
+ALIAS_PRODUCTO_SPR = {
+    "balero de maza": "Balero Maza", "banda de tiempo": "Banda Tiempo",
+    "banda en v dentada": "Banda V Dentada", "bomba de agua": "Bomba Agua",
+    "bomba de agua auxiliar": "Bomba Agua Aux", "bomba de clutch": "Bomba Clutch",
+    "bomba de frenos": "Bomba Frenos", "cilindro de rueda": "Cilindro Rueda",
+    "deposito de enfriamiento": "Deposito Enfriamiento", "disco de freno": "Disco Freno",
+    "kit de clutch": "Kit Clutch", "kit de distribucion": "Kit Distribucion",
+    "kit para freno de tambor": "Kit Freno Tambor", "maza de rueda": "Maza Rueda",
+    "pastillas de frenos": "Pastillas Freno", "polea de bomba de direccion": "Polea Bomba Direccion",
+    "polea de tensor": "Polea Tensor", "polea guia de accesorios": "Polea Guia Accesorios",
+    "polea guia de distribucion": "Polea Guia Distribucion",
+    "polea tensora de accesorios": "Polea Tensora Accesorios",
+    "polea tensora de distribucion": "Polea Tensora Distribucion",
+    "tensor de banda": "Tensor Banda", "toma de agua": "Toma Agua",
+    "tubo de enfriamiento": "Tubo Enfriamiento",
+    "zapatas para freno de tambor": "Zapatas Freno Tambor",
+}
+
+# POSICIÓN del master -> texto del título. Un valor que no esté aquí (DÁMPER,
+# TOPE…) no va al título, pero sí a la descripción: no se inventa su sentido.
+ALIAS_POSICION_SPR = {
+    "DEL": "Del.", "FRONT": "Del.", "TRAS": "Tras.", "TRAS /": "Tras.",
+    "IZQ": "Izq.", "DER": "Der.", "SUP": "Sup.",
+    "DEL-IZQ": "Del. Izq.", "DEL-DER": "Del. Der.",
+    "TRAS-IZQ": "Tras. Izq.", "TRAS-DER": "Tras. Der.",
+    "TRAS-IZQ-DER": "Tras. Izq. y Der.", "TRAS-DER-IZQ": "Tras. Izq. y Der.",
+    "DEL-TRAS": "Del. y Tras.", "TRAS-DEL": "Del. y Tras.",
+    "DEL / TRAS": "Del. y Tras.", "TRAS / DEL": "Del. y Tras.",
+}
+
+
+def _posicion_titulo_spr(posicion) -> str:
+    clave = " ".join(_sin_acentos(posicion or "").upper().split())
+    return ALIAS_POSICION_SPR.get(clave, "")
+
+
+def _titulo_spr(producto, compat, anios, permitir_exceso=False) -> Optional[str]:
+    """LÍNEA POS para MARCA MODELO MOTOR AÑOS → sin MARCA → alias de línea.
+    Nunca recorta posición, modelo, motor ni años."""
+    producto = " ".join(str(producto or "").split())
+    posicion = _posicion_titulo_spr(compat.get("posicion"))
+    marca = " ".join(str(compat.get("armadora") or "").split())
+    vehiculo = " ".join(x for x in (str(compat.get("modelo") or ""), str(compat.get("motor") or ""), anios) if x)
+    alias = ALIAS_PRODUCTO_SPR.get(_sin_acentos(producto), producto)
+    intentos = [f"{producto} {posicion} para {marca} {vehiculo}",
+                f"{producto} {posicion} para {vehiculo}",
+                f"{alias} {posicion} para {vehiculo}"]
+    ultimo = ""
+    for titulo in intentos:
+        titulo = re.sub(r"\s+", " ", titulo).strip()
+        ultimo = titulo
+        if len(titulo) <= MAX_TITULO:
+            return titulo
+    return ultimo if permitir_exceso else None
+
+
+def _variantes_spr(producto, compat):
+    """Igual que VAZLO: UNA publicación por tramo con el rango completo."""
+    inicio, fin = compat["inicio"], compat["fin"]
+    anios = str(inicio) if inicio == fin else f"{inicio}/{fin}"
+    titulo = _titulo_spr(producto, compat, anios)
+    return ([titulo], []) if titulo else ([], [(anios, "Título excede 60 caracteres")])
+
+
+def _describir_spr(pieza, config):
+    cabeza = [pieza.get("linea", ""), "", "Marca: " + str(pieza.get("marca", "")),
+              "Número de parte: " + str(pieza.get("clave", ""))]
+    if pieza.get("especificaciones"):
+        cabeza += ["", "Especificaciones:"] + list(pieza["especificaciones"])
+    if pieza.get("oems"):
+        cabeza += ["", "Números OEM:"] + [f"{g}: {', '.join(c)}" if g else ", ".join(c)
+                                          for g, c in pieza["oems"].items()]
+    if pieza.get("conversiones"):
+        cabeza += ["", "Equivalencias con otras marcas:"] + [f"{g}: {', '.join(c)}" if g else ", ".join(c)
+                                                            for g, c in pieza["conversiones"].items()]
+    compatibles = []
+    for c in pieza.get("compatibilidades", []):
+        anios = str(c["inicio"]) if c["inicio"] == c["fin"] else f"{c['inicio']}-{c['fin']}"
+        texto = " ".join(x for x in (c.get("armadora"), c.get("modelo"), c.get("motor"), anios,
+                                      c.get("posicion")) if x)
+        if c.get("notas"):
+            texto += " — " + " / ".join(c["notas"])
+        if texto not in compatibles:
+            compatibles.append(texto)
+    pie = ["", config.descripcion_base.strip()] if config.descripcion_base else []
+
+    def armar(lista, faltan):
+        partes = list(cabeza)
+        if lista:
+            partes += ["", "Compatibilidades:"] + lista
+        if faltan:
+            partes.append(f"…y {faltan} compatibilidades más")
+        return "\n".join(str(x).strip() for x in partes + pie)
+
+    descripcion = armar(compatibles, 0)
+    if len(descripcion) <= MAX_DESCRIPCION:
+        return descripcion
+    base = len(armar([], len(compatibles)))
+    usados, total = [], base + len("\n\nCompatibilidades:")
+    for texto in compatibles:
+        if total + len(texto) + 1 > MAX_DESCRIPCION:
+            break
+        usados.append(texto)
+        total += len(texto) + 1
+    return armar(usados, len(compatibles) - len(usados))
+
+
 def _describir_cauplas(pieza, config):
     partes = ["Productos y especificaciones:"]
     for par in pieza.get("productos_especificaciones", []):
@@ -808,6 +919,30 @@ def generar_filas_con_reporte(piezas, config):
                         precio, descripcion, f"{compat.get('inicio')}-{compat.get('fin')}", False, [],
                         compat.get("fila"), stock=pieza.get("stock")))
             continue
+        if pieza.get("formato") == "master_spr":
+            descripcion = _describir_spr(pieza, config)
+            producto, marca = pieza.get("linea", ""), pieza.get("marca", "")
+            precio = calcular_precio(pieza.get("costo"), producto, config.params_precio)
+            for compat in pieza.get("compatibilidades", []):
+                titulos, fuera = _variantes_spr(producto, compat)
+                for anios, motivo in fuera:
+                    candidato = _titulo_spr(producto, compat, anios, permitir_exceso=True)
+                    exclusion = {**_exclusion_titulo("SPR", pieza.get("clave"), compat.get("fila"),
+                        candidato, compat, anios), "fila": compat.get("fila"), "clave": pieza.get("clave"),
+                        "armadora": compat.get("armadora"), "modelo": compat.get("modelo"),
+                        "inicio": compat.get("inicio"), "fin": compat.get("fin"), "motivo": motivo}
+                    exclusiones.append(_fila_pendiente(exclusion, pieza, candidato, precio, descripcion,
+                        anios, stock=pieza.get("stock"), marca=marca, linea=producto))
+                for titulo in titulos:
+                    par = (str(pieza.get("clave")).upper(), " ".join(_sin_acentos(titulo).split()))
+                    if par in vistos:
+                        deduplicadas += 1
+                        continue
+                    vistos.add(par)
+                    filas.append(FilaPublicacion(titulo, str(pieza.get("clave") or "").strip(), producto,
+                        precio, descripcion, f"{compat.get('inicio')}-{compat.get('fin')}", False, [],
+                        compat.get("fila"), stock=pieza.get("stock"), marca=marca))
+            continue
         if pieza.get("formato") == "master_difrisa":
             descripcion = _describir_difrisa(pieza, config)
             precio = calcular_precio(pieza.get("costo"), pieza.get("linea", ""), config.params_precio)
@@ -978,7 +1113,7 @@ def generar_filas_con_reporte(piezas, config):
 def generar_filas(piezas, config: ConfiguracionProveedor,
                   incluir_truncadas: bool = False) -> List[FilaPublicacion]:
     """Expande cada pieza del catálogo en sus N publicaciones."""
-    if piezas and piezas[0].get("formato") in {"master_kg", "master_cauplas", "master_kims", "master_gonher", "master_ag", "master_difrisa", "master_vazlo"}:
+    if piezas and piezas[0].get("formato") in {"master_kg", "master_cauplas", "master_kims", "master_gonher", "master_ag", "master_difrisa", "master_vazlo", "master_spr"}:
         return generar_filas_con_reporte(piezas, config)[0]
     filas: List[FilaPublicacion] = []
 
@@ -1058,7 +1193,7 @@ def escribir_xlsx(filas: List[FilaPublicacion], config: ConfiguracionProveedor,
     for col, ancho in (("A", 58), ("M", 60), ("L", 18)):
         ws.column_dimensions[col].width = ancho
 
-    if config.codigo_bodega.strip().upper() in {"AG", "CAUPLAS", "GONHER", "KG", "KIM", "DIFIRSA", "VAZLO"}:
+    if config.codigo_bodega.strip().upper() in {"AG", "CAUPLAS", "GONHER", "KG", "KIM", "DIFIRSA", "VAZLO", "SPR"}:
         pendientes = wb.create_sheet("Títulos por corregir")
         for col, nombre in enumerate(COLUMNAS, 1):
             celda = pendientes.cell(1, col, nombre)

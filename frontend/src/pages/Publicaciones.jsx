@@ -258,7 +258,7 @@ export default function Publicaciones() {
           )}
 
           <Campo label={proveedor === 'AG' ? (tipoAg === 'kits' ? 'Catálogo de kits AG' : 'Catálogo de productos individuales AG') : 'Catálogo del proveedor'}
-                 hint={proveedor === 'AG' ? (tipoAg === 'kits' ? 'Combos por aplicaciones AG.xlsx; Código, Producto, Aplicación, años, Stock y Precio' : 'Master AG.xlsx; catálogo individual con equivalencias y compatibilidades') : proveedor === 'VAZLO' ? 'MASTER VAZLO.xlsx; sólo la primera pestaña: Marca, Modelo, Cilindraje, Años, Posición, Línea, Producto (SKU), Descripción, Notas Esp, Precio y Existencias' : 'El Excel con sus claves y precios'}>
+                 hint={proveedor === 'AG' ? (tipoAg === 'kits' ? 'Combos por aplicaciones AG.xlsx; Código, Producto, Aplicación, años, Stock y Precio' : 'Master AG.xlsx; catálogo individual con equivalencias y compatibilidades') : proveedor === 'VAZLO' ? 'MASTER VAZLO.xlsx; sólo la primera pestaña: Marca, Modelo, Cilindraje, Años, Posición, Línea, Producto (SKU), Descripción, Notas Esp, Precio y Existencias' : proveedor === 'SPR' ? 'MASIVO SPR.xlsx tal cual, con sus 4 pestañas: Aplicaciones, Propiedades (precio y existencias), OEMs y Conversiones' : 'El Excel con sus claves y precios'}>
             <input type="file" accept=".xlsx" className="w-full text-sm mt-2"
                    onChange={(e) => setCatalogo(e.target.files?.[0] || null)} />
           </Campo>
@@ -394,6 +394,14 @@ export default function Publicaciones() {
               {analisis.fotos ? 'Las fotos salen del archivo de fotos VAZLO.' : 'Sin archivo de fotos, las imágenes se capturan a mano.'}
             </div>
           )}
+          {analisis.formato === 'master_spr' && (
+            <div className="mb-3 p-3 bg-notion-bg rounded-lg text-xs text-notion-text-secondary">
+              SPR lee las 4 pestañas del archivo sin unificarlas: Aplicaciones genera una publicación por
+              rango de años; Propiedades aporta especificaciones, precio y existencias; OEMs y Conversiones
+              van a la descripción. La marca de cada publicación es la EMPRESA del SKU (Partech, Rodatech o
+              Shark). Los SKU con existencias #N/A o sin Propiedades se excluyen y aparecen abajo.
+            </div>
+          )}
           {analisis.formato === 'master_ag' && (
             <div className="mb-3 p-3 bg-notion-bg rounded-lg text-xs text-notion-text-secondary">
               {tipoAg === 'kits'
@@ -479,9 +487,10 @@ export default function Publicaciones() {
           </div>
 
           <div className="grid md:grid-cols-3 gap-4 mb-4">
-            <Campo label="Marca" hint={proveedor === 'KIM' ? 'KIMS la toma de la columna Marca del catálogo' : 'Va en la columna Marca de ML'}>
+            <Campo label="Marca" hint={proveedor === 'KIM' ? 'KIMS la toma de la columna Marca del catálogo'
+                : proveedor === 'SPR' ? 'SPR la toma de EMPRESA por SKU (Partech, Rodatech o Shark)' : 'Va en la columna Marca de ML'}>
               <input className={inputCls} value={config.marca}
-                     disabled={proveedor === 'KIM'}
+                     disabled={proveedor === 'KIM' || proveedor === 'SPR'}
                      onChange={(e) => setConfig({ ...config, marca: e.target.value })}
                      placeholder={marcas[proveedor] || 'Marca'} />
             </Campo>
@@ -554,6 +563,9 @@ export default function Publicaciones() {
                   El stock y el precio quedan vacíos si el master no los trae.</>
                 : <><strong>VAZLO deja vacías las imágenes</strong> (y el stock y el precio si el master no los trae).
                   Sube el archivo de fotos VAZLO para llenarlas, o complétalas después de generar la plantilla.</>
+            ) : analisis.formato === 'master_spr' ? (
+              <><strong>SPR deja vacías las imágenes</strong>: el master no trae fotos. Complétalas después
+              de generar la plantilla.</>
             ) : (
               <><strong>Imagen 1–5 se conservan desde el catálogo cuando existan</strong> y sólo pasan si el dominio está autorizado, responden y miden al menos 1200×1200.
               Imagen 6–10 permanecen vacías.</>

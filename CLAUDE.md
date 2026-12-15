@@ -592,8 +592,8 @@ Convenciones:
 - **Módulo 1 (conciliación venta↔envío↔factura): estable y en producción.** No quedan tareas
   grandes abiertas. La API de ML está viva, la sync automática corre sola cada 30 min, y la BD
   de prod ronda ~58,700 ventas / ~55,900 envíos.
-- **Módulo 2 (publicaciones masivas): KG, CAUPLAS, KIM, AG, GONHER, DIFIRSA y VAZLO listos** (VAZLO
-  desplegado 2026-12-03, pendiente de validar con Gaby: ver tabla de abajo). KG conserva hasta cinco fotos
+- **Módulo 2 (publicaciones masivas): KG, CAUPLAS, KIM, AG, GONHER, DIFIRSA, VAZLO y SPR listos** (VAZLO
+  desplegado 2026-12-03, pendiente de validar con Gaby: ver tabla de abajo; SPR agregado 2026-12-15). KG conserva hasta cinco fotos
   del master; CAUPLAS exige el CSV de ImageKit (`Name`, `URL`), lo cruza por SKU y llena hasta
   Imagen1–Imagen10. Toda URL se valida por host exacto, HTTPS, imagen y resolución mínima.
   El Envío Gratis se deriva del precio final por publicación y el stock se toma por SKU desde
@@ -622,6 +622,7 @@ Convenciones:
 | Media | **Módulo 2: costo de envío por línea** | Hoy el precio sale SIN envío (con aviso en la UI). Gaby debe dar peso/línea (~30 valores). Ver §9. |
 | Media | **Módulo 2: avisarle a Gaby lo del 13%** | ML lo cobra sobre el precio final; hoy ella publica con un método que le deja ~$15 corta por pieza. Ver §9. |
 | Media | **Módulo 2: VAZLO — validar con Gaby** | Desplegado 2026-12-03 (`master_vazlo`, commits `6b17b8f`/`1448314`). Falta: primera corrida real de Gaby (generar por línea), validar los alias de línea, confirmar la resolución de fotos (800×800, ver §9) y vigilar la memoria (~340 MB al generar las 30.8k filas; sólo rangos desde 2026-12-07). Ver `docs/master-vazlo-publicaciones-masivas.md`. |
+| Media | **Módulo 2: SPR — validar con Gaby** | Agregado 2026-12-15 (`master_spr`, 4 pestañas sin unificar, marca = EMPRESA por SKU, bodega SPR al final). Falta: primera corrida de Gaby, validar alias de línea/posición, fuente de fotos y vigilar memoria (~460 MB al generar las 37.4k filas). Ver `docs/master-spr-publicaciones-masivas.md`. |
 | Media | **Módulo 2: Kits VAZLO — validar con Gaby** | Generados fuera del portal el 2026-12-07 con la regla del buscador de VAZLO (kit = marca+modelo+año+cilindraje+línea, separado por versión): `kits-vazlo/KITS VAZLO.xlsx`, 12,063 KVZ (4,166 a revisar). Falta: que Gaby valide, precio/stock de kit y decidir cómo publicarlos; al publicarlos, subir la pestaña de componentes al Módulo 1. Lógica: `kits-vazlo/LOGICA-KITS-VAZLO.md`. |
 | Baja | Rotar la password del admin `gaby@reluvsa.com` | Higiene, pendiente desde junio. |
 | Baja | Avisar por escrito al cliente | La app de ML debe quedarse en "Sin acceso" en *Publicación y sincronización* del DevCenter. |
@@ -772,6 +773,7 @@ importe el *por qué* de una decisión o qué ya se descartó — para no volver
 > **`docs/validacion-imagenes-catalogo.md` completo**.
 > Antes de tocar KIMS, leer **`docs/master-kims-publicaciones-masivas.md` completo**.
 > Antes de tocar GONHER, leer **`docs/master-gonher-publicaciones-masivas.md` completo**.
+> Antes de tocar SPR, leer **`docs/master-spr-publicaciones-masivas.md` completo**.
 
 ### Regla operativa de documentación del Módulo 2
 
@@ -821,7 +823,7 @@ desde `apimagenes.s3.amazonaws.com` tras la validación común. Contrato en
 calculada completa, incluido el candidato largo editable en `Titulo`, fotos y stock. Incluye
 sólo títulos que siguen sobre 60 caracteres después de la cascada actual. La hoja puede estar
 vacía; `Publicaciones` sólo admite títulos de hasta 60. Las otras exclusiones conservan su
-motivo original. VAZLO y DIFIRSA también la llevan. Contrato en `docs/modulo2-publicaciones-masivas.md`.
+motivo original. VAZLO, DIFIRSA y SPR también la llevan. Contrato en `docs/modulo2-publicaciones-masivas.md`.
 
 **VAZLO:** formato `master_vazlo`, código y marca `VAZLO`. Lee **sólo la primera pestaña**
 de `MASTER VAZLO.xlsx` y ubica las columnas por encabezado. SKU = PRODUCTO (G) tal cual,
@@ -839,6 +841,17 @@ Gaby consolidará todas las pestañas en la primera (2026-12-11). ⬜ Fotos de 8
 que Gaby confirme bajar `minimo_pixeles_imagenes` del perfil VAZLO (hoy 1200).
 Línea base: 37,131 filas, 5,089 SKU, 30,815 publicaciones, 4,665 por corregir. Contrato en
 `docs/master-vazlo-publicaciones-masivas.md`; regresión `test_publicaciones_vazlo.py`.
+
+**SPR (2026-12-15):** formato `master_spr`, código y bodega `SPR` (columna 39, **al final**; la
+plantilla tiene ahora 39 columnas). `MASIVO SPR.xlsx` se lee **tal cual, con sus 4 pestañas**
+unidas por PRODUCTO (= SKU): APLICACIONES genera una publicación por tramo de años (rango
+completo, como VAZLO; `2000-2003, 2007-2008` = 2 tramos); PROPIEDADES da especificaciones +
+costo sin IVA (`$1,051.13` o número) + Existencias; OEMS y CONVERSIONES (opcionales) sólo van a
+la descripción. 🔴 **Marca = EMPRESA por SKU** (Partech/Rodatech/Shark), no un valor fijo.
+Existencias `#N/A`, SKU sin PROPIEDADES o LÍNEA = EMPRESA excluyen el SKU/fila con reporte;
+precio `#N/A` publica sin precio. Fotos vacías (el master no las trae). Línea base: 5,758 SKU,
+5,467 utilizables, 37,394 publicaciones, 2,036 por corregir. Contrato en
+`docs/master-spr-publicaciones-masivas.md`; regresión `test_publicaciones_spr.py`.
 
 **Historial de reportes (2026-12-11):** cada plantilla generada se guarda en
 `UPLOADS_DIR/publicaciones` (volumen) + tabla `reportes_publicaciones`, y se re-descarga
@@ -948,6 +961,7 @@ aplica a todo el archivo.
 | `docs/master-kims-publicaciones-masivas.md` | ⭐ Antes de tocar cualquier parte del master KIMS en Publicaciones Masivas |
 | `docs/master-gonher-publicaciones-masivas.md` | ⭐ Antes de tocar cualquier parte del master GONHER en Publicaciones Masivas |
 | `docs/master-vazlo-publicaciones-masivas.md` | ⭐ Antes de tocar cualquier parte del master VAZLO en Publicaciones Masivas |
+| `docs/master-spr-publicaciones-masivas.md` | ⭐ Antes de tocar cualquier parte del master SPR (4 pestañas) en Publicaciones Masivas |
 | `docs/hallazgo-cruce-factura-venta.md` | Las 3 hipótesis descartadas del cruce |
 | `docs/limpieza-cruces-falsos-persistidos.md` | El método para corregir cruces persistidos |
 | `docs/correccion-cruces-num-venta-kim.md` | Los 110 cruces corregidos con el # del PDF |

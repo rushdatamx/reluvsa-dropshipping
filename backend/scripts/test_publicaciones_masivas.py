@@ -170,15 +170,15 @@ columnas_esperadas = [
     "Imagen1", "Imagen2", "Imagen3", "Imagen4", "Imagen5", "Imagen6",
     "Imagen7", "Imagen8", "Imagen9", "Imagen10", "UPC", "Marca", "Talla",
     "Color", "Modelo", "Canal(mercadolibre,mshops,ambos)",
-    "AG", "CAUPLAS", "KG", "KIM", "MATRIZ", "VAZLO", "GONHER", "DIFIRSA",
+    "AG", "CAUPLAS", "KG", "KIM", "MATRIZ", "VAZLO", "GONHER", "DIFIRSA", "SPR",
 ]
-check("conserva las 37 columnas existentes y agrega DIFIRSA al final",
+check("conserva las 38 columnas existentes y agrega SPR al final",
       COLUMNAS == columnas_esperadas, COLUMNAS)
-check("no hay columnas repetidas", len(set(COLUMNAS)) == 38)
+check("no hay columnas repetidas", len(set(COLUMNAS)) == 39)
 check("el orden arranca con Titulo/Categoria/Precio",
       COLUMNAS[:3] == ["Titulo", "Categoria", "Precio"])
-check("las 8 bodegas van al final",
-      COLUMNAS[-8:] == ["AG", "CAUPLAS", "KG", "KIM", "MATRIZ", "VAZLO", "GONHER", "DIFIRSA"])
+check("las 9 bodegas van al final",
+      COLUMNAS[-9:] == ["AG", "CAUPLAS", "KG", "KIM", "MATRIZ", "VAZLO", "GONHER", "DIFIRSA", "SPR"])
 check("Imagen1..10 existen (van vacías, Gaby las pega)",
       all(f"Imagen{i}" in COLUMNAS for i in range(1, 11)))
 
