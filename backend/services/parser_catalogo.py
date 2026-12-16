@@ -1136,6 +1136,8 @@ def _leer_master_kims(ws) -> ResultadoCatalogo:
             # `original` es el SKU de KIMS; los OEM equivalentes viven en B:E.
             "oems": [_texto(val(fila, f"alterna_{i}")) for i in range(1, 5)],
             "imagenes": [_texto(val(fila, f"FOTO {i}")) for i in range(1, 5)],
+            # Sólo lo usa la plantilla de Amazon (GTIN); la de ML no lo escribe.
+            "codigo_barras": _texto(val(fila, "codigo_barras")),
         }
         registros.setdefault(sku.upper(), []).append(registro)
 
@@ -1175,6 +1177,7 @@ def _leer_master_kims(ws) -> ResultadoCatalogo:
             "formato": "master_kims", "marca": primera["marca"], "stock": stocks[0],
             "costo_usd": precios[0], "sistemas": [], "compatibilidades": [], "oems": [],
             "combustibles": [], "comentarios": [], "posiciones": [], "imagenes": ["", "", "", ""],
+            "codigo_barras": next((f["codigo_barras"] for f in filas if f["codigo_barras"]), ""),
             "filas_origen": [f["fila"] for f in filas]}
         vistos = set()
         for f in filas:
@@ -1437,6 +1440,9 @@ def _leer_master_gonher(ws) -> ResultadoCatalogo:
             "imagenes": [], "stock": None, "_costos": set(), "filas_origen": [],
         })
         g["filas_origen"].append(numero)
+        # Sólo lo usa la plantilla de Amazon (GTIN); la de ML no lo escribe.
+        if not g.get("codigo_barras"):
+            g["codigo_barras"] = _gonher_valido(val(fila, "Código de barras"))
         _agregar_unico(g["lineas"], linea)
         _agregar_unico(g["productos"], producto)
         _agregar_unico(g["codigos_actuales"], _gonher_valido(val(fila, "Código Actual")))

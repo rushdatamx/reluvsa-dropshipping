@@ -27,6 +27,10 @@ Contamos con un Sistema de auto-facturación, al momento de recibir tu producto 
 
 Todas las aplicaciones son referenciales, se debe validar físicamente el producto.`;
 
+// Amazon: descripción total ≤ 2,000 caracteres y sin promociones ni datos de contacto
+// (políticas de Amazon). Por eso tiene su propio texto base, corto y neutro.
+const DESCRIPCION_BASE_AMAZON = `Todas las aplicaciones son referenciales: verifica año, modelo y motor de tu vehículo antes de comprar. Contamos con facturación.`;
+
 const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 
 // '2026-12-11T10:32:05' -> '11 dic 2026, 10:32'
@@ -70,6 +74,13 @@ export default function Publicaciones() {
   // VAZLO: piezas individuales o Kits VAZLO (docs/kits-vazlo-portal.md).
   const [tipoVazlo, setTipoVazlo] = useState('individuales');
   const esKitsVazlo = proveedor === 'VAZLO' && tipoVazlo === 'kits';
+  // Destino de la plantilla: Mercado Libre (default) o Amazon (docs/amazon-publicaciones-masivas.md).
+  const [destino, setDestino] = useState('ml');
+  const esAmazon = destino === 'amazon';
+  const [plantillaAmazon, setPlantillaAmazon] = useState(null);
+  const [amazonCfg, setAmazonCfg] = useState({
+    nodo: '', tiempo_tramitacion: 3, descripcion_base: DESCRIPCION_BASE_AMAZON,
+  });
   const [catalogo, setCatalogo] = useState(null);
   const [publicacionesML, setPublicacionesML] = useState(null);
   const [imagenesCauplas, setImagenesCauplas] = useState(null);
@@ -144,8 +155,8 @@ export default function Publicaciones() {
     if (!catalogo) return;
     setCargando(true); setError(null); setAnalisis(null); setLineasSel([]); setSistemasSel([]);
     try {
-      const { data } = await pubAnalizar(proveedor, catalogo, publicacionesML, imagenesCauplas, imagenesAg, tipoAg, imagenesVazlo,
-        proveedor === 'VAZLO' ? tipoVazlo : '');
+      const { data } = await pubAnalizar(proveedor, catalogo, esAmazon ? null : publicacionesML, imagenesCauplas, imagenesAg, tipoAg, imagenesVazlo,
+        proveedor === 'VAZLO' ? tipoVazlo : '', destino, esAmazon ? plantillaAmazon : null);
       setAnalisis(data);
     } catch (err) {
       setError(err.response?.data?.detail || 'No pude analizar el catálogo.');
@@ -171,9 +182,21 @@ export default function Publicaciones() {
         sistemas: sistemasSel.length ? JSON.stringify(sistemasSel) : '',
         solo_faltantes: true,
         ...config,
+        ...(esAmazon ? {
+          marketplace: 'amazon',
+          publicaciones_ml: null,
+          plantilla_amazon: plantillaAmazon,
+          nodo_amazon: amazonCfg.nodo,
+          tiempo_tramitacion: amazonCfg.tiempo_tramitacion,
+          descripcion_base: amazonCfg.descripcion_base,
+          categoria_ml: '',
+          envio: 0,
+        } : {}),
       });
       const { data } = respuesta;
-      descargarBlob(data, `publicaciones_${proveedor.toLowerCase()}${esKitsVazlo ? '_kits' : ''}.xlsx`);
+      descargarBlob(data, esAmazon
+        ? `amazon_${proveedor.toLowerCase()}.xlsx`
+        : `publicaciones_${proveedor.toLowerCase()}${esKitsVazlo ? '_kits' : ''}.xlsx`);
       cargarReportes();
       const revisadas = Number(respuesta.headers['x-imagenes-revisadas'] || 0);
       if (revisadas) {
@@ -205,6 +228,17 @@ export default function Publicaciones() {
     setSistemasSel((prev) => prev.includes(sistema)
       ? prev.filter((s) => s !== sistema) : [...prev, sistema]);
 
+  const cambiarDestino = (valor) => {
+    setDestino(valor);
+    setAnalisis(null);
+    setLineasSel([]);
+    setSistemasSel([]);
+    setResultadoImagenes(null);
+    if (valor === 'amazon' && tipoVazlo === 'kits') setTipoVazlo('individuales');
+    // Comisión default de cada canal (editable): ML 13 %, Amazon 15 %.
+    setConfig((prev) => ({ ...prev, comision_ml: valor === 'amazon' ? 0.15 : 0.13 }));
+  };
+
   const cambiarProveedor = (codigo) => {
     setProveedor(codigo);
     setAnalisis(null);
@@ -216,7 +250,13 @@ export default function Publicaciones() {
     setConfig((prev) => ({ ...prev, marca: marcas[codigo] || '' }));
   };
 
-  const publicacionesElegidas = analisis
+  const publicacionesElegidas = analisis && esAmazon
+    ? (lineasSel.length
+      ? analisis.por_linea.filter((l) => lineasSel.includes(l.linea)).reduce((s, l) => s + (l.publicaciones_faltantes || 0), 0)
+      : sistemasSel.length
+        ? (analisis.por_sistema || []).filter((x) => sistemasSel.includes(x.sistema)).reduce((s, x) => s + (x.publicaciones_faltantes || 0), 0)
+        : (analisis.fichas_estimadas || 0))
+    : analisis
     ? (lineasSel.length || sistemasSel.length ? analisis.variantes_faltantes :
       analisis.por_linea.reduce((s, l) => s + (l.publicaciones_faltantes ?? l.piezas), 0))
     : 0;
@@ -230,7 +270,7 @@ export default function Publicaciones() {
     <div>
       <PageHeader
         title="Publicaciones masivas"
-        subtitle="Convierte el catálogo de un proveedor en la plantilla lista para subir a Mercado Libre"
+        subtitle="Convierte el catálogo de un proveedor en la plantilla lista para subir a Mercado Libre o Amazon"
       />
 
       {error && (
@@ -244,6 +284,24 @@ export default function Publicaciones() {
         <div className="flex items-center gap-2 mb-4">
           <span className="w-6 h-6 rounded-full bg-reluvsa-black text-reluvsa-yellow text-xs font-bold flex items-center justify-center">1</span>
           <h3 className="font-semibold">Elige el proveedor y carga su catálogo</h3>
+        </div>
+
+        <div className="mb-4">
+          <span className="text-sm font-medium">Destino</span>
+          <span className="block text-xs text-notion-text-secondary mb-2">
+            {esAmazon
+              ? 'Amazon: una ficha por SKU; las compatibilidades van dentro de la ficha.'
+              : 'Mercado Libre: una publicación por compatibilidad.'}
+          </span>
+          <div className="inline-flex rounded-lg border border-notion-border overflow-hidden">
+            {[['ml', 'Mercado Libre'], ['amazon', 'Amazon']].map(([valor, etiqueta]) => (
+              <button key={valor} onClick={() => cambiarDestino(valor)}
+                      className={`px-4 py-2 text-sm font-semibold ${destino === valor
+                        ? 'bg-reluvsa-black text-reluvsa-yellow' : 'bg-white hover:bg-notion-bg'}`}>
+                {etiqueta}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="grid md:grid-cols-3 gap-4">
@@ -268,7 +326,7 @@ export default function Publicaciones() {
               : 'Una publicación por pieza y rango de años'}>
               <select value={tipoVazlo} onChange={(e) => { setTipoVazlo(e.target.value); setAnalisis(null); setLineasSel([]); }} className={inputCls}>
                 <option value="individuales">Piezas individuales VAZLO</option>
-                <option value="kits">Kits VAZLO</option>
+                {!esAmazon && <option value="kits">Kits VAZLO</option>}
               </select>
             </Campo>
           )}
@@ -279,10 +337,17 @@ export default function Publicaciones() {
                    onChange={(e) => setCatalogo(e.target.files?.[0] || null)} />
           </Campo>
 
-          <Campo label="Publicaciones ML (opcional)" hint="Para saber qué ya está publicado">
-            <input type="file" accept=".xlsx" className="w-full text-sm mt-2"
-                   onChange={(e) => setPublicacionesML(e.target.files?.[0] || null)} />
-          </Campo>
+          {esAmazon ? (
+            <Campo label="Plantilla de Amazon (.xlsx)" hint="Descárgala de Seller Central (Agregar productos mediante carga, Autopartes) y súbela sin modificar; obligatoria">
+              <input type="file" accept=".xlsx" className="w-full text-sm mt-2"
+                     onChange={(e) => { setPlantillaAmazon(e.target.files?.[0] || null); setAnalisis(null); }} />
+            </Campo>
+          ) : (
+            <Campo label="Publicaciones ML (opcional)" hint="Para saber qué ya está publicado">
+              <input type="file" accept=".xlsx" className="w-full text-sm mt-2"
+                     onChange={(e) => setPublicacionesML(e.target.files?.[0] || null)} />
+            </Campo>
+          )}
 
           {proveedor === 'CAUPLAS' && (
             <Campo label="Archivo de imágenes CAUPLAS (.csv)" hint="Export de ImageKit con las columnas Name y URL; obligatorio">
@@ -304,7 +369,7 @@ export default function Publicaciones() {
           )}
         </div>
 
-        <button onClick={analizar} disabled={!catalogo || (proveedor === 'CAUPLAS' && !imagenesCauplas) || (proveedor === 'AG' && !imagenesAg) || cargando}
+        <button onClick={analizar} disabled={!catalogo || (proveedor === 'CAUPLAS' && !imagenesCauplas) || (proveedor === 'AG' && !imagenesAg) || (esAmazon && !plantillaAmazon) || cargando}
                 className="mt-4 px-4 py-2 bg-reluvsa-black text-reluvsa-yellow rounded-lg text-sm font-semibold hover:bg-gray-800 disabled:opacity-50 flex items-center gap-2">
           {cargando ? <Loader2 size={16} className="animate-spin" /> : <FileSpreadsheet size={16} />}
           {cargando ? 'Analizando…' : 'Analizar catálogo'}
@@ -316,11 +381,19 @@ export default function Publicaciones() {
         <div className="bg-white rounded-xl border border-notion-border p-5 mb-4">
           <div className="flex items-center gap-2 mb-4">
             <span className="w-6 h-6 rounded-full bg-reluvsa-black text-reluvsa-yellow text-xs font-bold flex items-center justify-center">2</span>
-            <h3 className="font-semibold">Qué falta publicar</h3>
+            <h3 className="font-semibold">{esAmazon ? 'Qué se va a publicar en Amazon' : 'Qué falta publicar'}</h3>
           </div>
 
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
-            {[
+            {(esAmazon ? [
+              ['Filas del master', analisis.filas_master ?? analisis.total_catalogo, ''],
+              ['SKU únicos', analisis.sku_unicos ?? analisis.total_catalogo, ''],
+              ['Fichas a generar', analisis.fichas_estimadas ?? 0, 'text-success font-bold'],
+              ['Por corregir (título > 75)', analisis.por_corregir ?? 0, 'text-reluvsa-red'],
+              ['Con código de barras', analisis.con_gtin ?? 0, 'text-success'],
+              ['Exento de GTIN', analisis.sin_gtin ?? 0, ''],
+              ['Sin precio', analisis.sin_precio ?? 0, ''],
+            ] : [
               ['Filas del master', analisis.filas_master ?? analisis.total_catalogo, ''],
               ['SKU únicos', analisis.sku_unicos ?? analisis.total_catalogo, ''],
               ['Compatibilidades válidas', analisis.compatibilidades_validas ?? analisis.total_catalogo, 'text-success'],
@@ -332,7 +405,7 @@ export default function Publicaciones() {
               ['Variantes existentes', analisis.variantes_existentes ?? analisis.ya_publicadas, 'text-success'],
               ['Variantes faltantes', analisis.variantes_faltantes ?? analisis.faltantes, 'text-reluvsa-red font-bold'],
               ['Duplicados descartados', (analisis.duplicados_descartados ?? 0) + (analisis.variantes_deduplicadas ?? 0), ''],
-            ].map(([label, valor, cls]) => (
+            ]).map(([label, valor, cls]) => (
               <div key={label} className="bg-notion-bg rounded-lg p-3">
                 <p className="text-xs text-notion-text-secondary">{label}</p>
                 <p className={`text-2xl font-semibold ${cls}`}>{valor.toLocaleString('es-MX')}</p>
@@ -340,7 +413,35 @@ export default function Publicaciones() {
             ))}
           </div>
 
-          {!analisis.cruce_realizado && (
+          {esAmazon && (
+            <div className="mb-3 p-3 bg-notion-bg rounded-lg text-xs text-notion-text-secondary space-y-1">
+              <p><strong>Amazon genera una ficha por SKU</strong> (el SKU no se puede repetir y las fichas
+                duplicadas están prohibidas). Las compatibilidades van en la ficha: título (≤ 75 caracteres),
+                Opciones de compatibilidad, viñetas, descripción y palabras clave.</p>
+              <p>Los títulos que no caben sin recortar modelo, motor o años van a la hoja
+                «Por corregir (no subir)» del mismo archivo. Todavía no se cruza contra lo ya publicado en Amazon.</p>
+            </div>
+          )}
+
+          {esAmazon && (analisis.marcas_no_registradas || []).length > 0 && (
+            <div className="mb-3 p-3 bg-amber-50 text-amber-800 rounded-lg text-xs flex gap-2">
+              <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+              <span>La plantilla de tu cuenta sólo acepta hoy estas marcas: las fichas con
+                {' '}<strong>{analisis.marcas_no_registradas.join(', ')}</strong> serán rechazadas hasta que
+                la marca esté dada de alta en Seller Central.</span>
+            </div>
+          )}
+
+          {esAmazon && analisis.sin_gtin > 0 && (
+            <div className="mb-3 p-3 bg-amber-50 text-amber-800 rounded-lg text-xs flex gap-2">
+              <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+              <span><strong>{analisis.sin_gtin.toLocaleString('es-MX')} fichas salen como «Exento de GTIN»</strong>
+                {' '}(el master no trae código de barras válido). Amazon las acepta sólo si la marca tiene la
+                exención aprobada en Seller Central.</span>
+            </div>
+          )}
+
+          {!esAmazon && !analisis.cruce_realizado && (
             <div className="mb-3 p-3 bg-amber-50 text-amber-800 rounded-lg text-xs">
               No cargaste el reporte de Publicaciones de ML, así que <strong>no se pudo cruzar</strong>:
               se está contando todo el catálogo como faltante.
@@ -502,7 +603,7 @@ export default function Publicaciones() {
                 {(analisis.errores || []).map((e, i) => (
                   <div key={`${e.fila}-${i}`} className="px-3 py-2 border-t border-red-100 text-xs grid md:grid-cols-[70px_140px_1fr] gap-2">
                     <span>Fila {e.fila ?? '—'}</span><span className="font-mono">{e.clave || 'Sin clave'}</span>
-                    <span>{[e.armadora, e.modelo, e.anio].filter(Boolean).join(' · ')} — <strong>{e.motivo}</strong></span>
+                    <span>{[e.armadora, e.modelo, e.anio].filter(Boolean).join(' · ')}{e.titulo ? `«${e.titulo}» (${e.titulo.length})` : ''} — <strong>{e.motivo}</strong></span>
                   </div>
                 ))}
               </div>
@@ -519,39 +620,55 @@ export default function Publicaciones() {
         <div className="bg-white rounded-xl border border-notion-border p-5">
           <div className="flex items-center gap-2 mb-4">
             <span className="w-6 h-6 rounded-full bg-reluvsa-black text-reluvsa-yellow text-xs font-bold flex items-center justify-center">3</span>
-            <h3 className="font-semibold">Genera la plantilla</h3>
+            <h3 className="font-semibold">{esAmazon ? 'Genera la plantilla de Amazon' : 'Genera la plantilla'}</h3>
           </div>
 
           <div className="grid md:grid-cols-3 gap-4 mb-4">
             <Campo label="Marca" hint={proveedor === 'KIM' ? 'KIMS la toma de la columna Marca del catálogo'
-                : proveedor === 'SPR' ? 'SPR la toma de EMPRESA por SKU (Partech, Rodatech o Shark)' : 'Va en la columna Marca de ML'}>
+                : proveedor === 'SPR' ? 'SPR la toma de EMPRESA por SKU (Partech, Rodatech o Shark)' : esAmazon ? 'Va en Marca y Fabricante de Amazon' : 'Va en la columna Marca de ML'}>
               <input className={inputCls} value={config.marca}
                      disabled={proveedor === 'KIM' || proveedor === 'SPR'}
                      onChange={(e) => setConfig({ ...config, marca: e.target.value })}
                      placeholder={marcas[proveedor] || 'Marca'} />
             </Campo>
-            <Campo label="Categoría ML" hint="Ej. MLM163963">
-              <input className={inputCls} value={config.categoria_ml}
-                     onChange={(e) => setConfig({ ...config, categoria_ml: e.target.value })} />
-            </Campo>
+            {esAmazon ? <>
+              <Campo label="Nodo de búsqueda" hint="Categoría de Amazon para todo el archivo; genera por línea si mezcla productos">
+                <select className={inputCls} value={amazonCfg.nodo}
+                        onChange={(e) => setAmazonCfg({ ...amazonCfg, nodo: e.target.value })}>
+                  <option value="">— Sin nodo —</option>
+                  {(analisis.nodos || []).map((n) => <option key={n} value={n}>{n.replace(/^Automotriz y Motocicletas > /, '')}</option>)}
+                </select>
+              </Campo>
+              <Campo label="Tiempo de tramitación (días)" hint="Días entre el pedido y el envío del proveedor">
+                <input type="number" min="1" max="30" step="1" className={inputCls} value={amazonCfg.tiempo_tramitacion}
+                       onChange={(e) => setAmazonCfg({ ...amazonCfg, tiempo_tramitacion: +e.target.value })} />
+              </Campo>
+            </> : (
+              <Campo label="Categoría ML" hint="Ej. MLM163963">
+                <input className={inputCls} value={config.categoria_ml}
+                       onChange={(e) => setConfig({ ...config, categoria_ml: e.target.value })} />
+              </Campo>
+            )}
           </div>
 
           <p className="text-sm font-medium mb-1">Cómo se calcula el precio</p>
           <p className="text-xs text-notion-text-secondary mb-2">
             costo × (1 + IVA) × (1 + utilidad), más el envío, dividido entre (1 − comisión).
-            La comisión se <strong>divide</strong> porque ML la cobra sobre el precio final.
+            La comisión se <strong>divide</strong> porque {esAmazon ? 'Amazon' : 'ML'} la cobra sobre el precio final.
           </p>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-2">
-            {[['IVA', 'iva'], ['Utilidad', 'utilidad'], ['Comisión ML', 'comision_ml']].map(([label, key]) => (
+            {[['IVA', 'iva'], ['Utilidad', 'utilidad'], [esAmazon ? 'Comisión Amazon' : 'Comisión ML', 'comision_ml']].map(([label, key]) => (
               <Campo key={key} label={label}>
                 <input type="number" step="0.01" className={inputCls} value={config[key]}
                        onChange={(e) => setConfig({ ...config, [key]: +e.target.value })} />
               </Campo>
             ))}
-            <Campo label="Envío" hint="⬜ pendiente por línea">
-              <input type="number" step="1" className={inputCls} value={config.envio}
-                     onChange={(e) => setConfig({ ...config, envio: +e.target.value })} />
-            </Campo>
+            {!esAmazon && (
+              <Campo label="Envío" hint="⬜ pendiente por línea">
+                <input type="number" step="1" className={inputCls} value={config.envio}
+                       onChange={(e) => setConfig({ ...config, envio: +e.target.value })} />
+              </Campo>
+            )}
           </div>
 
           {proveedor === 'KIM' && (
@@ -564,7 +681,7 @@ export default function Publicaciones() {
             </div>
           )}
 
-          {envioPendiente && config.envio === 0 && (
+          {!esAmazon && envioPendiente && config.envio === 0 && (
             <div className="mb-4 p-3 bg-amber-50 text-amber-800 rounded-lg text-xs">
               El <strong>costo de envío todavía no está cargado</strong>, así que el precio sale sin él
               y queda por debajo del real. Puedes poner un monto aquí mientras tanto; lo definitivo es
@@ -572,15 +689,28 @@ export default function Publicaciones() {
             </div>
           )}
 
-          <Campo label="Descripción base"
-                 hint="El texto fijo que va al final de todas. Arriba se agregan solas la pieza, el OEM y las compatibilidades.">
-            <textarea rows={7} className={`${inputCls} font-mono text-xs`}
-                      value={config.descripcion_base}
-                      onChange={(e) => setConfig({ ...config, descripcion_base: e.target.value })} />
-          </Campo>
+          {esAmazon ? (
+            <Campo label="Descripción base (Amazon)"
+                   hint={`Va al final de cada ficha. Amazon admite 2,000 caracteres en total: si no cabe, se recortan primero las compatibilidades. Sin promociones ni datos de contacto. ${amazonCfg.descripcion_base.length.toLocaleString('es-MX')} caracteres.`}>
+              <textarea rows={4} className={`${inputCls} font-mono text-xs`}
+                        value={amazonCfg.descripcion_base}
+                        onChange={(e) => setAmazonCfg({ ...amazonCfg, descripcion_base: e.target.value })} />
+            </Campo>
+          ) : (
+            <Campo label="Descripción base"
+                   hint="El texto fijo que va al final de todas. Arriba se agregan solas la pieza, el OEM y las compatibilidades.">
+              <textarea rows={7} className={`${inputCls} font-mono text-xs`}
+                        value={config.descripcion_base}
+                        onChange={(e) => setConfig({ ...config, descripcion_base: e.target.value })} />
+            </Campo>
+          )}
 
           <div className="mt-4 p-3 bg-notion-bg rounded-lg text-xs text-notion-text-secondary">
-            {analisis.formato === 'master_cauplas' ? (
+            {esAmazon ? (
+              <><strong>Amazon admite 1 imagen principal + 8 adicionales.</strong> Se usan las mismas fotos
+              validadas que en Mercado Libre (HTTPS, dominio autorizado, resolución mínima). La principal debe tener
+              fondo blanco. País de origen: México; garantía: 2 meses con el vendedor.</>
+            ) : analisis.formato === 'master_cauplas' ? (
               <><strong>CAUPLAS llena Imagen 1–10 desde el CSV de ImageKit.</strong> Las URLs inválidas,
               inaccesibles o sin cruce se omiten sin impedir la descarga. La descripción sí incluirá
               equivalencias y, cuando sea manguera, sus medidas.</>
@@ -619,7 +749,9 @@ export default function Publicaciones() {
           <button onClick={generar} disabled={generando}
                   className="mt-4 px-4 py-2 bg-reluvsa-yellow text-reluvsa-black rounded-lg text-sm font-bold hover:brightness-95 disabled:opacity-50 flex items-center gap-2">
             {generando ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
-            {generando ? 'Verificando imágenes y generando…' : `Descargar plantilla (${publicacionesElegidas.toLocaleString('es-MX')} publicaciones)`}
+            {generando ? 'Verificando imágenes y generando…' : esAmazon
+              ? `Descargar plantilla de Amazon (${publicacionesElegidas.toLocaleString('es-MX')} fichas)`
+              : `Descargar plantilla (${publicacionesElegidas.toLocaleString('es-MX')} publicaciones)`}
           </button>
         </div>
       )}
@@ -656,9 +788,10 @@ export default function Publicaciones() {
               <thead>
                 <tr className="text-left text-xs text-notion-text-secondary border-b border-notion-border">
                   <th className="py-2 pr-3 font-semibold">Fecha</th>
+                  <th className="py-2 pr-3 font-semibold">Destino</th>
                   <th className="py-2 pr-3 font-semibold">Proveedor</th>
                   <th className="py-2 pr-3 font-semibold">Catálogo</th>
-                  <th className="py-2 pr-3 font-semibold text-right">Publicaciones</th>
+                  <th className="py-2 pr-3 font-semibold text-right">Publicaciones / fichas</th>
                   <th className="py-2 pr-3 font-semibold text-right">Títulos por corregir</th>
                   <th className="py-2 pr-3 font-semibold">Generado por</th>
                   <th className="py-2 pr-3 font-semibold text-right">Descargas</th>
@@ -669,6 +802,12 @@ export default function Publicaciones() {
                 {reportes.map((r) => (
                   <tr key={r.id} className="border-b border-notion-border last:border-0">
                     <td className="py-2 pr-3 whitespace-nowrap">{fechaHoraCorta(r.creado_en)}</td>
+                    <td className="py-2 pr-3">
+                      <span className={`px-2 py-0.5 rounded text-xs font-semibold ${r.marketplace === 'amazon'
+                        ? 'bg-amber-100 text-amber-900' : 'bg-yellow-100 text-yellow-900'}`}>
+                        {r.marketplace === 'amazon' ? 'Amazon' : 'Mercado Libre'}
+                      </span>
+                    </td>
                     <td className="py-2 pr-3">
                       {nombres[r.codigo_bodega] || r.codigo_bodega}
                       {r.tipo_ag && <span className="text-xs text-notion-text-secondary"> · {r.tipo_ag === 'kits' ? 'Kits' : 'Individuales'}</span>}

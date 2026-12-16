@@ -592,7 +592,8 @@ CREATE TABLE IF NOT EXISTS reportes_publicaciones (
     filtros_json TEXT,
     config_json TEXT,
     descargas INTEGER NOT NULL DEFAULT 0,
-    ultima_descarga_en TEXT
+    ultima_descarga_en TEXT,
+    marketplace TEXT DEFAULT 'ml'
 );
 CREATE INDEX IF NOT EXISTS idx_reportes_pub_creado ON reportes_publicaciones(creado_en);
 
@@ -687,6 +688,7 @@ def init_database():
         _migrar_envio_pack_id(cursor)
         _migrar_cargas_erp(cursor)
         _migrar_multi_cuenta(cursor)
+        _migrar_marketplace_reportes(cursor)
         if "fecha_albaran" not in {r[1] for r in cursor.execute("PRAGMA table_info(ventas_ml)")}:
             cursor.execute("ALTER TABLE ventas_ml ADD COLUMN fecha_albaran TEXT")
 
@@ -912,6 +914,15 @@ def _migrar_columna_deposito(cursor):
         cursor.execute("ALTER TABLE ventas_ml ADD COLUMN deposito TEXT")
         print("[migracion] ventas_ml.deposito agregada.")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_ventas_deposito ON ventas_ml(deposito)")
+
+
+def _migrar_marketplace_reportes(cursor):
+    """Migración idempotente: reportes_publicaciones.marketplace ('ml' | 'amazon').
+    Los reportes anteriores quedan como 'ml' (eran todos de Mercado Libre)."""
+    cols = {c["name"] for c in cursor.execute("PRAGMA table_info(reportes_publicaciones)").fetchall()}
+    if cols and "marketplace" not in cols:
+        cursor.execute("ALTER TABLE reportes_publicaciones ADD COLUMN marketplace TEXT DEFAULT 'ml'")
+        print("[migracion] reportes_publicaciones.marketplace agregada.")
 
 
 def _migrar_columna_albaran(cursor):

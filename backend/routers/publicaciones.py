@@ -39,6 +39,9 @@ from services.precio_publicacion import ParametrosPrecio, envio_pendiente
 from services.validacion_imagenes import filtrar_imagenes
 from services.historial_publicaciones import (RETENCION_DIAS, listar as listar_reportes, purgar_vencidos,
                                               registrar as registrar_reporte, ruta_para_descarga)
+from services.generador_amazon import (ConfiguracionAmazon, fila_plantilla, generar_fichas_amazon,
+                                       proxies_imagenes)
+from services.plantilla_amazon import escribir_amazon, leer_plantilla
 
 logger = logging.getLogger(__name__)
 
@@ -309,6 +312,263 @@ def _generar_kits_vazlo(ruta_cat, ruta_pub, imagenes_vazlo, lineas, descripcion_
     return filas, res.titulos_por_corregir, res.por_revisar, resumen_fotos, config
 
 
+# --- Amazon (docs/amazon-publicaciones-masivas.md) ----------------------------
+# 🔴 Rama aparte: la de Mercado Libre no se toca. Una ficha por SKU (en Amazon el
+# SKU no se repite), la plantilla la sube Gaby y se llena por clave de atributo.
+MARKETPLACES = {"ml", "amazon"}
+
+
+def _marketplace_o_400(marketplace: str) -> str:
+    valor = (marketplace or "ml").strip().lower()
+    if valor not in MARKETPLACES:
+        raise HTTPException(status_code=400, detail="El destino debe ser Mercado Libre o Amazon.")
+    return valor
+
+
+def _plantilla_amazon_o_400(archivo: UploadFile):
+    if not archivo:
+        raise HTTPException(status_code=400,
+                            detail="Para Amazon sube la plantilla de carga que descargas de Seller Central (.xlsx).")
+    ruta = _guardar_tmp(archivo)
+    try:
+        return ruta, leer_plantilla(ruta)
+    except ValueError as exc:
+        ruta.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+def _galerias(perfil, piezas, imagenes_cauplas, imagenes_ag, imagenes_vazlo):
+    """(galerías, función de asignación, resumen) con los mismos lectores que ML."""
+    if perfil.codigo_bodega == "CAUPLAS":
+        try:
+            galerias, resumen = leer_imagenes_cauplas(imagenes_cauplas.file.read(), (p["clave"] for p in piezas))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return galerias, asignar_imagenes_cauplas, resumen
+    if perfil.codigo_bodega == "AG":
+        ruta = _guardar_tmp(imagenes_ag)
+        try:
+            galerias, resumen = leer_imagenes_ag(ruta, (p["clave"] for p in piezas),
+                exact_only=any(p.get("tipo_ag") == "combos" for p in piezas))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        finally:
+            ruta.unlink(missing_ok=True)
+        return galerias, asignar_imagenes_ag, resumen
+    if perfil.codigo_bodega == "VAZLO" and imagenes_vazlo:
+        galerias, resumen = _leer_fotos_vazlo(imagenes_vazlo, piezas)
+        return galerias, asignar_imagenes_vazlo, resumen
+    return None, None, None
+
+
+def _filtrar_piezas_amazon(lectura, piezas, lineas, sistemas):
+    """Mismos filtros que ML; en formatos con producto por compatibilidad la ficha
+    toma el producto de la línea elegida."""
+    if lineas.strip():
+        try:
+            elegidas = {l.strip().upper() for l in json.loads(lineas)}
+        except (ValueError, TypeError, AttributeError):
+            raise HTTPException(status_code=400, detail="El filtro de líneas no es una lista válida.")
+        if elegidas:
+            if lectura.formato in FORMATOS_PRODUCTO_POR_COMPAT:
+                campo = "linea" if lectura.formato == "master_gonher" else "producto"
+                filtradas = []
+                for pieza in piezas:
+                    compat = [c for c in pieza.get("compatibilidades", []) if (c.get(campo) or "").upper() in elegidas]
+                    if compat:
+                        linea = compat[0].get(campo) or pieza.get("linea", "")
+                        filtradas.append({**pieza, "compatibilidades": compat, "linea": linea,
+                                          "producto": compat[0].get("producto") or linea})
+                piezas = filtradas
+            else:
+                piezas = [p for p in piezas if (p["linea"] or "").upper() in elegidas]
+    if sistemas.strip():
+        if lectura.formato != "master_kims":
+            raise HTTPException(status_code=400, detail="El filtro de sistemas sólo aplica para KIMS.")
+        try:
+            elegidos = {s.strip().upper() for s in json.loads(sistemas) if isinstance(s, str)}
+        except (ValueError, TypeError):
+            raise HTTPException(status_code=400, detail="El filtro de sistemas no es una lista válida.")
+        if elegidos:
+            piezas = [p for p in piezas if elegidos & {s.upper() for s in p.get("sistemas", [])}]
+    return piezas
+
+
+def _config_amazon(perfil, plantilla, marca="", descripcion_base="", nodo="", tiempo_tramitacion=3,
+                   tipo_cambio_usd=18.50, iva=0.16, utilidad=0.50, comision=0.15, envio=0.0):
+    return ConfiguracionAmazon(
+        codigo_bodega=perfil.codigo_bodega, marca=marca or perfil.marca_ml,
+        descripcion_base=descripcion_base, nodo=nodo, tiempo_tramitacion=tiempo_tramitacion,
+        tipo_cambio_usd=tipo_cambio_usd,
+        params_precio=ParametrosPrecio(iva=iva, utilidad=utilidad, comision_ml=comision, envio_default=envio),
+        posiciones_validas=tuple(plantilla.validos("Posición de la pieza del vehículo")),
+    )
+
+
+def _fichas_o_400(piezas, cfg):
+    try:
+        return generar_fichas_amazon(piezas, cfg)
+    except ValueError as exc:                      # descripción base demasiado larga
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+def _analizar_amazon(perfil, ruta_cat, plantilla_amazon, imagenes_cauplas, imagenes_ag,
+                     imagenes_vazlo, tipo_ag):
+    ruta_pl, plantilla = _plantilla_amazon_o_400(plantilla_amazon)
+    try:
+        lectura = _leer_o_400(ruta_cat, perfil)
+        if perfil.codigo_bodega == "AG":
+            _validar_tipo_ag(lectura, tipo_ag)
+        piezas = lectura.piezas
+        _, _, resumen_fotos = _galerias(perfil, piezas, imagenes_cauplas, imagenes_ag, imagenes_vazlo)
+        cfg = _config_amazon(perfil, plantilla)
+        publicables, por_corregir, excluidas = _fichas_o_400(piezas, cfg)
+        por_compat = lectura.formato in FORMATOS_PRODUCTO_POR_COMPAT
+        campo = "linea" if lectura.formato == "master_gonher" else "producto"
+        sku_ok = {f.sku.upper() for f in publicables}
+        por_linea = []
+        lineas = ({c.get(campo) for p in piezas for c in p.get("compatibilidades", []) if c.get(campo)}
+                  if por_compat else {p["linea"] for p in piezas})
+        for linea in sorted(l for l in lineas if l):
+            pp = [p for p in piezas if (any(c.get(campo) == linea for c in p.get("compatibilidades", []))
+                                         if por_compat else p["linea"] == linea)]
+            n = sum(1 for p in pp if str(p["clave"]).upper() in sku_ok)
+            por_linea.append({"linea": linea, "producto": linea, "piezas": len(pp),
+                              "compatibilidades": sum(len(p.get("compatibilidades", [])) for p in pp),
+                              "publicaciones": n, "publicaciones_faltantes": n})
+        por_sistema = []
+        if lectura.formato == "master_kims":
+            for sistema in sorted({s for p in piezas for s in p.get("sistemas", [])}):
+                sp = [p for p in piezas if sistema in p.get("sistemas", [])]
+                por_sistema.append({"sistema": sistema, "productos": sorted({p["producto"] for p in sp}),
+                    "piezas": len(sp), "compatibilidades": sum(len(p["compatibilidades"]) for p in sp),
+                    "publicaciones_faltantes": sum(1 for p in sp if str(p["clave"]).upper() in sku_ok)})
+        marcas_validas = {m.casefold() for m in plantilla.validos("Marca")}
+        marcas = sorted({f.marca for f in publicables + por_corregir if f.marca})
+        errores = lectura.errores + excluidas + [
+            {"clave": f.sku, "motivo": f.motivo, "titulo": f.titulo} for f in por_corregir]
+        return {
+            "proveedor": perfil.codigo_bodega, "marketplace": "amazon", "formato": lectura.formato,
+            "cruce_realizado": False, "filas_master": lectura.filas_master,
+            "total_catalogo": len(piezas), "sku_unicos": lectura.sku_unicos_master or len(piezas),
+            "fichas_estimadas": len(publicables), "publicaciones_estimadas": len(publicables),
+            "faltantes": len(publicables), "variantes_faltantes": len(publicables),
+            "por_corregir": len(por_corregir), "excluidas": len(excluidas),
+            "con_gtin": sum(1 for f in publicables if f.gtin_valor),
+            "sin_gtin": sum(1 for f in publicables if not f.gtin_valor),
+            "sin_precio": sum(1 for f in publicables if f.precio is None),
+            "nodos": plantilla.nodos, "marcas": marcas,
+            "marcas_no_registradas": [m for m in marcas if m.casefold() not in marcas_validas],
+            "envio_pendiente": envio_pendiente(), "aplicaciones_truncadas": 0,
+            "errores_total": len(errores), "errores": errores[:200],
+            "por_linea": por_linea, "por_sistema": por_sistema,
+            **({"fotos": {**resumen_fotos, "minimo_pixeles": perfil.minimo_pixeles_imagenes}}
+               if resumen_fotos is not None else {}),
+        }
+    finally:
+        ruta_pl.unlink(missing_ok=True)
+
+
+def _generar_amazon(perfil, codigo_bodega, catalogo, ruta_cat, plantilla_amazon, imagenes_cauplas,
+                    imagenes_ag, imagenes_vazlo, tipo_ag, descripcion_base, marca, nodo_amazon,
+                    tiempo_tramitacion, iva, utilidad, comision_ml, envio, tipo_cambio_usd,
+                    lineas, sistemas, user):
+    if not 1 <= tiempo_tramitacion <= 30:
+        raise HTTPException(status_code=400, detail="El tiempo de tramitación debe estar entre 1 y 30 días.")
+    ruta_pl, plantilla = _plantilla_amazon_o_400(plantilla_amazon)
+    try:
+        nodo = (nodo_amazon or "").strip()
+        if nodo and nodo not in plantilla.nodos:
+            raise HTTPException(status_code=400, detail="El nodo de búsqueda no está en la plantilla de Amazon.")
+        lectura = _leer_o_400(ruta_cat, perfil)
+        if perfil.codigo_bodega == "AG":
+            _validar_tipo_ag(lectura, tipo_ag)
+        if lectura.formato == "master_kims" and (not math.isfinite(tipo_cambio_usd) or tipo_cambio_usd <= 0):
+            raise HTTPException(status_code=400, detail="El tipo de cambio USD debe ser mayor que cero.")
+        galerias, asignar, resumen_fotos = _galerias(perfil, lectura.piezas, imagenes_cauplas,
+                                                     imagenes_ag, imagenes_vazlo)
+        piezas = _filtrar_piezas_amazon(lectura, lectura.piezas, lineas, sistemas)
+        if not piezas:
+            raise HTTPException(status_code=400, detail="No quedaron piezas por publicar con esos filtros.")
+        cfg = _config_amazon(perfil, plantilla, marca, descripcion_base, nodo, tiempo_tramitacion,
+                             tipo_cambio_usd, iva, utilidad, comision_ml, envio)
+        publicables, por_corregir, _excluidas = _fichas_o_400(piezas, cfg)
+        if not publicables and not por_corregir:
+            raise HTTPException(status_code=400, detail="Ninguna pieza generó una ficha de Amazon.")
+
+        # Fotos: mismas galerías y misma validación (host exacto, HTTPS, resolución) que ML.
+        fichas = publicables + por_corregir
+        proxies = proxies_imagenes(fichas)
+        if galerias is not None:
+            asignar(proxies, galerias)
+        imagenes = {"revisadas": 0, "validas": 0, "eliminadas": 0, "no_disponibles": 0,
+                    "resolucion_insuficiente": 0, "dominio_no_autorizado": 0, "formato_no_verificable": 0}
+        if any(any(isinstance(u, str) and u.strip() for u in p.imagenes) for p in proxies):
+            try:
+                imagenes = filtrar_imagenes(proxies, perfil.dominios_imagenes,
+                                            minimo_pixeles=perfil.minimo_pixeles_imagenes)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc))
+        for ficha, proxy in zip(fichas, proxies):
+            ficha.imagenes = [u for u in proxy.imagenes if isinstance(u, str) and u.strip()]
+
+        fd, destino = tempfile.mkstemp(suffix=".xlsx", dir=TMP_DIR)
+        Path(destino).unlink(missing_ok=True)
+        escribir_amazon([fila_plantilla(f, cfg) for f in publicables], ruta_pl, destino,
+                        [fila_plantilla(f, cfg) for f in por_corregir])
+    finally:
+        ruta_pl.unlink(missing_ok=True)
+
+    nombre_archivo = f"amazon_{codigo_bodega.lower()}_{len(publicables)}.xlsx"
+    ruta_servir, reporte_id, registro = Path(destino), None, None
+    try:
+        with get_db() as conn:
+            purgar_vencidos(conn)
+    except Exception:
+        logger.exception("No se pudo purgar el historial de publicaciones")
+    try:
+        with get_db() as conn:
+            registro = registrar_reporte(conn, destino, user, {
+                "codigo_bodega": codigo_bodega, "marketplace": "amazon",
+                "tipo_ag": tipo_ag if perfil.codigo_bodega == "AG" else "",
+                "nombre_archivo": nombre_archivo, "publicaciones": len(publicables),
+                "titulos_por_corregir": len(por_corregir), "catalogo_nombre": catalogo.filename,
+                "filtros": {"lineas": json.loads(lineas) if lineas.strip() else [],
+                            "sistemas": json.loads(sistemas) if sistemas.strip() else []},
+                "config": {"marca": cfg.marca, "nodo": nodo, "tiempo_tramitacion": tiempo_tramitacion,
+                           "iva": iva, "utilidad": utilidad, "comision": comision_ml, "envio": envio,
+                           "tipo_cambio_usd": tipo_cambio_usd},
+            })
+        ruta_servir, reporte_id = registro["ruta"], registro["id"]
+    except Exception:
+        logger.exception("No se pudo guardar el reporte de Amazon en el historial")
+        if registro and not Path(destino).exists():
+            ruta_servir = registro["ruta"]
+    limpieza = (BackgroundTask(Path(ruta_servir).unlink, missing_ok=True)
+                if reporte_id is None and Path(ruta_servir).parent == TMP_DIR else None)
+    return FileResponse(
+        ruta_servir, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        filename=nombre_archivo, background=limpieza,
+        headers={
+            "X-Reporte-Id": str(reporte_id or ""),
+            "X-Amazon-Fichas": str(len(publicables)),
+            "X-Amazon-Por-Corregir": str(len(por_corregir)),
+            "X-Imagenes-Revisadas": str(imagenes["revisadas"]),
+            "X-Imagenes-Validas": str(imagenes["validas"]),
+            "X-Imagenes-Eliminadas": str(imagenes["eliminadas"]),
+            "X-Imagenes-No-Disponibles": str(imagenes["no_disponibles"]),
+            "X-Imagenes-Resolucion-Insuficiente": str(imagenes["resolucion_insuficiente"]),
+            "X-Imagenes-Dominio-No-Autorizado": str(imagenes["dominio_no_autorizado"]),
+            "X-Imagenes-Formato-No-Verificable": str(imagenes["formato_no_verificable"]),
+            "X-Fotos-CAUPLAS-Detectadas": str((resumen_fotos or {}).get("urls_detectadas", 0)),
+            "X-Fotos-CAUPLAS-Sin-Match": str((resumen_fotos or {}).get("urls_sin_match", 0)),
+            "X-Fotos-AG-Detectadas": str((resumen_fotos or {}).get("urls_detectadas", 0)),
+            "X-Fotos-AG-Sin-Match": str((resumen_fotos or {}).get("urls_sin_match", 0)),
+            "X-Imagenes-Minimo-Pixeles": str(perfil.minimo_pixeles_imagenes),
+        },
+    )
+
+
 @router.post("/analizar")
 def analizar(
     codigo_bodega: str = Form(...),
@@ -319,6 +579,8 @@ def analizar(
     imagenes_vazlo: UploadFile = File(None),
     tipo_ag: str = Form(""),
     tipo_vazlo: str = Form(""),
+    marketplace: str = Form("ml"),
+    plantilla_amazon: UploadFile = File(None),
     _=Depends(require_admin),
 ):
     """Lee el catálogo y lo cruza contra lo ya publicado.
@@ -328,6 +590,9 @@ def analizar(
     no se pudo cruzar).
     """
     perfil = _perfil_o_400(codigo_bodega)
+    marketplace = _marketplace_o_400(marketplace)
+    if marketplace == "amazon" and _es_kits_vazlo(perfil, tipo_vazlo):
+        raise HTTPException(status_code=400, detail="Kits VAZLO aún no está disponible para Amazon.")
     if perfil.codigo_bodega == "CAUPLAS" and not imagenes_cauplas:
         raise HTTPException(status_code=400, detail="CAUPLAS requiere el Archivo de imágenes CAUPLAS (.csv).")
     if perfil.codigo_bodega != "CAUPLAS" and imagenes_cauplas:
@@ -343,6 +608,9 @@ def analizar(
     ruta_pub = _guardar_tmp(publicaciones_ml) if publicaciones_ml else None
 
     try:
+        if marketplace == "amazon":
+            return _analizar_amazon(perfil, ruta_cat, plantilla_amazon, imagenes_cauplas,
+                                    imagenes_ag, imagenes_vazlo, tipo_ag)
         if _es_kits_vazlo(perfil, tipo_vazlo):
             return _analizar_kits_vazlo(perfil, ruta_cat, ruta_pub, imagenes_vazlo)
         lectura = _leer_o_400(ruta_cat, perfil)
@@ -482,10 +750,17 @@ def generar(
     lineas: str = Form(""),          # JSON con las líneas elegidas; vacío = todas
     sistemas: str = Form(""),        # JSON con sistemas KIMS; vacío = todos
     solo_faltantes: bool = Form(True),
+    marketplace: str = Form("ml"),
+    plantilla_amazon: UploadFile = File(None),
+    nodo_amazon: str = Form(""),
+    tiempo_tramitacion: int = Form(3),
     user: UserInfo = Depends(require_admin),
 ):
     """Genera el .xlsx listo para subir a Mercado Libre."""
     perfil = _perfil_o_400(codigo_bodega)
+    marketplace = _marketplace_o_400(marketplace)
+    if marketplace == "amazon" and _es_kits_vazlo(perfil, tipo_vazlo):
+        raise HTTPException(status_code=400, detail="Kits VAZLO aún no está disponible para Amazon.")
     if perfil.codigo_bodega == "CAUPLAS" and not imagenes_cauplas:
         raise HTTPException(status_code=400, detail="CAUPLAS requiere el Archivo de imágenes CAUPLAS (.csv).")
     if perfil.codigo_bodega != "CAUPLAS" and imagenes_cauplas:
@@ -501,6 +776,11 @@ def generar(
     ruta_pub = _guardar_tmp(publicaciones_ml) if publicaciones_ml else None
 
     try:
+        if marketplace == "amazon":
+            return _generar_amazon(perfil, codigo_bodega, catalogo, ruta_cat, plantilla_amazon,
+                                   imagenes_cauplas, imagenes_ag, imagenes_vazlo, tipo_ag,
+                                   descripcion_base, marca, nodo_amazon, tiempo_tramitacion, iva,
+                                   utilidad, comision_ml, envio, tipo_cambio_usd, lineas, sistemas, user)
         kits_por_revisar = None
         if _es_kits_vazlo(perfil, tipo_vazlo):
             filas, titulos_por_corregir, kits_por_revisar, resumen_fotos, config = _generar_kits_vazlo(

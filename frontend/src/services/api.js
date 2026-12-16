@@ -171,9 +171,13 @@ export const mlSyncCuenta = (cuenta, tipo = 'incremental') =>
 // Módulo 2 — Publicaciones masivas (admin). Excel -> Excel, no toca la API de ML.
 export const pubProveedores = () => api.get('/publicaciones/proveedores');
 
-export const pubAnalizar = (codigoBodega, catalogo, publicacionesML, imagenesCauplas, imagenesAg, tipoAg, imagenesVazlo, tipoVazlo) => {
+export const pubAnalizar = (codigoBodega, catalogo, publicacionesML, imagenesCauplas, imagenesAg, tipoAg, imagenesVazlo, tipoVazlo,
+  marketplace = 'ml', plantillaAmazon = null) => {
   const fd = new FormData();
   fd.append('codigo_bodega', codigoBodega);
+  // Destino: 'ml' (Mercado Libre, default) o 'amazon' (exige la plantilla de Seller Central).
+  fd.append('marketplace', marketplace);
+  if (plantillaAmazon) fd.append('plantilla_amazon', plantillaAmazon);
   fd.append('catalogo', catalogo);
   if (publicacionesML) fd.append('publicaciones_ml', publicacionesML);
   if (imagenesCauplas) fd.append('imagenes_cauplas', imagenesCauplas);

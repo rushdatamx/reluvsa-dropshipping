@@ -643,6 +643,7 @@ Convenciones:
 | Media | **Módulo 2: avisarle a Gaby lo del 13%** | ML lo cobra sobre el precio final; hoy ella publica con un método que le deja ~$15 corta por pieza. Ver §9. |
 | Media | **Módulo 2: VAZLO — validar con Gaby** | Desplegado 2026-12-03 (`master_vazlo`, commits `6b17b8f`/`1448314`). Falta: primera corrida real de Gaby (generar por línea), validar los alias de línea, vigilar la memoria (~340 MB al generar las 30.8k filas; sólo rangos desde 2026-12-07). Ver `docs/master-vazlo-publicaciones-masivas.md`. |
 | Media | **Módulo 2: SPR — validar con Gaby** | Agregado 2026-12-15 (`master_spr`, 4 pestañas sin unificar, marca = EMPRESA por SKU, bodega SPR al final). Falta: primera corrida de Gaby, validar alias de línea/posición, fuente de fotos y vigilar memoria (~2 GB al generar las 226k filas desde el desglose por año del 2026-12-15). Ver `docs/master-spr-publicaciones-masivas.md`. |
+| Media | **Módulo 2: Amazon — piloto con Gaby** | Destino Amazon agregado 2026-12-16 (1 ficha por SKU, llena la plantilla de Seller Central que sube Gaby). Falta: piloto de ≤ 15 fichas, dar de alta las marcas de proveedor y la exención de GTIN en Seller Central, revisar el informe de procesamiento. Ver `docs/amazon-publicaciones-masivas.md`. |
 | Media | **Módulo 2: Kits VAZLO — validar con Gaby** | Integrados al portal 2026-12-15 (opción "Kits VAZLO" en Publicaciones; códigos KVZ permanentes; carga a `kit_componentes`; cruce exacto VAZLO en el matcher). Falta: primera corrida de Gaby, decidir qué hacer con los 4,166 kits por revisar, precio/stock de kit cuando el master los traiga y verificar con el primer XML de VAZLO el código facturado y si trae el # de venta. Ver `docs/kits-vazlo-portal.md`. |
 | Media | **Código diario de autorización de envíos en el portal** | La API de ML NO lo trae (verificado 2026-12-08, ambas cuentas). Plan: correo diario de ML → n8n → `POST /api/codigos-envio` → tarjeta sólo admin. Nada construido aún. Ver `docs/codigo-autorizacion-envios-n8n.md`. |
 | Media | **Stock directo a la API de AutoAzur** | Railway Pro con Static Outbound IPs (3 IPs compartidas, AutoAzur debe aprobar las 3). Falta redeploy + ticket + docs/credenciales de AutoAzur. Ver `docs/integracion-autoazur-api.md`. |
@@ -888,6 +889,16 @@ precio `#N/A` publica sin precio. Fotos vacías (el master no las trae). Línea 
 (la UI sugiere generar por línea si falla). Contrato en
 `docs/master-spr-publicaciones-masivas.md`; regresión `test_publicaciones_spr.py`.
 
+**Amazon (2026-12-16):** selector Destino (ML default | Amazon) en la misma sección;
+`marketplace=amazon` en `/analizar` y `/generar` (la rama ML no cambia). 🔴 **1 ficha por SKU**
+(Amazon prohíbe SKU/fichas repetidas); se llena una **copia de la plantilla que sube Gaby**
+(trae `settings=` de la cuenta) **por clave de la fila 5, nunca por posición**, datos desde la
+fila 8. Título ≤ 75 con cascada sin recortar (cada modelo con sus propios años; si no cabe →
+hoja «Por corregir (no subir)»), nada en MAYÚSCULAS, 5 viñetas ≤ 250, descripción ≤ 2,000,
+keywords ≤ 250 bytes. Marca del proveedor; GTIN sólo con dígito verificador válido, si no
+«Exento de GTIN»; comisión 15 % dividida; precio `None` → vacío. Kits VAZLO + Amazon → 400.
+Contrato en `docs/amazon-publicaciones-masivas.md`; regresión `test_publicaciones_amazon.py`.
+
 **Historial de reportes (2026-12-11):** cada plantilla generada se guarda en
 `UPLOADS_DIR/publicaciones` (volumen) + tabla `reportes_publicaciones`, y se re-descarga
 desde la sección "Historial de reportes". 🔴 Retención 30 días con purga perezosa
@@ -997,6 +1008,7 @@ aplica a todo el archivo.
 | `docs/master-gonher-publicaciones-masivas.md` | ⭐ Antes de tocar cualquier parte del master GONHER en Publicaciones Masivas |
 | `docs/master-vazlo-publicaciones-masivas.md` | ⭐ Antes de tocar cualquier parte del master VAZLO en Publicaciones Masivas |
 | `docs/master-spr-publicaciones-masivas.md` | ⭐ Antes de tocar cualquier parte del master SPR (4 pestañas) en Publicaciones Masivas |
+| `docs/amazon-publicaciones-masivas.md` | ⭐ Antes de tocar el destino Amazon de Publicaciones masivas (plantilla de Seller Central, fichas, títulos ≤ 75) |
 | `docs/kits-vazlo-portal.md` | ⭐ Antes de tocar Kits VAZLO: códigos KVZ, hoja Kits por revisar, carga a `kit_componentes` o el cruce exacto VAZLO del matcher |
 | `docs/hallazgo-cruce-factura-venta.md` | Las 3 hipótesis descartadas del cruce |
 | `docs/limpieza-cruces-falsos-persistidos.md` | El método para corregir cruces persistidos |

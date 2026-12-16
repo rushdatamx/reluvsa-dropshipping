@@ -54,8 +54,8 @@ def registrar(conn, origen, user, meta: dict) -> dict:
             """INSERT INTO reportes_publicaciones (
                    creado_en, usuario_id, usuario_email, codigo_bodega, tipo_ag,
                    nombre_archivo, archivo, bytes, publicaciones, titulos_por_corregir,
-                   catalogo_nombre, filtros_json, config_json)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   catalogo_nombre, filtros_json, config_json, marketplace)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 _ahora().isoformat(timespec="seconds"),
                 getattr(user, "user_id", None),
@@ -70,6 +70,8 @@ def registrar(conn, origen, user, meta: dict) -> dict:
                 meta.get("catalogo_nombre"),
                 json.dumps(meta.get("filtros") or {}, ensure_ascii=False),
                 json.dumps(meta.get("config") or {}, ensure_ascii=False),
+                # 'ml' por default: los reportes previos a Amazon son de Mercado Libre.
+                "amazon" if meta.get("marketplace") == "amazon" else "ml",
             ),
         )
     except Exception:
@@ -106,7 +108,8 @@ def listar(conn) -> list:
     filas = conn.execute(
         """SELECT id, creado_en, usuario_email, codigo_bodega, tipo_ag, nombre_archivo,
                   archivo, bytes, publicaciones, titulos_por_corregir, catalogo_nombre,
-                  filtros_json, config_json, descargas, ultima_descarga_en
+                  filtros_json, config_json, descargas, ultima_descarga_en,
+                  COALESCE(marketplace, 'ml') AS marketplace
            FROM reportes_publicaciones ORDER BY creado_en DESC, id DESC"""
     ).fetchall()
     resultado = []

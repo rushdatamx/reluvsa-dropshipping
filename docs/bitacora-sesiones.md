@@ -3871,3 +3871,27 @@ falla, el concepto queda pendiente y visible.
   física sí afecta a las tarjetas. «Con fotos» sin cambios. Sin red ni sync → sin `api-guardian`.
 - **Pruebas:** `test_devoluciones_conteo.py` 35/35; las demás suites de devoluciones en
   verde; build del frontend OK (`CI=true`). No revisado en navegador.
+
+## 2026-12-16 (e) — Publicaciones masivas: destino Amazon
+
+- **Pedido de Mario:** que Publicaciones masivas funcione igual pero deje elegir si el Excel
+  sale para Mercado Libre o para Amazon (plantilla de Seller Central analizada primero, luego
+  plan mode aprobado).
+- **Hallazgos de la plantilla:** fila oculta `settings=` ligada a la cuenta (no se puede generar
+  desde cero), 226 columnas identificadas por clave en la fila 5, datos desde la fila 8, un solo
+  tipo `AUTO_PART`, SKU único y fichas duplicadas prohibidas; marcas registradas sólo
+  ACDelco/RELUVSA.
+- **Decisiones de Mario:** 1 ficha por SKU; marca del proveedor; GTIN del master si es válido,
+  si no «Exento de GTIN»; título ≤ 75; México fijo; comisión 15 % editable; Gaby sube la
+  plantilla cada vez; todos los proveedores (Kits VAZLO fuera en v1).
+- **Cambio:** `services/plantilla_amazon.py` (lee/valida y escribe por clave),
+  `services/generador_amazon.py` (fichas, título, viñetas, descripción, keywords, GTIN),
+  `codigo_barras` en KIMS/GONHER, rama `marketplace` en `/analizar` y `/generar`, columna
+  `reportes_publicaciones.marketplace`, selector Destino en la pantalla e historial con Destino.
+- **Correcciones durante la prueba con masters reales:** varios modelos bajo un solo rango de
+  años exageraba la compatibilidad (ahora cada modelo lleva sus años); keywords llenas de
+  años/cilindradas (filtradas).
+- **Pruebas:** `test_publicaciones_amazon.py` 74/74; suites ML sin cambios en verde (ag, cauplas,
+  masivas, spr, vazlo, gonher, kims, difrisa, historial, kits, autozur). Build del frontend OK.
+  E2E por endpoints con GONHER real + plantilla real: 859 fichas, 833 UPC, historial registrado.
+  No revisado en navegador. Siguiente: piloto de ≤ 15 fichas con Gaby.
