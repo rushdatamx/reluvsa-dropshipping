@@ -9,6 +9,7 @@ import Ventas from './pages/Ventas';
 import Facturas from './pages/Facturas';
 import Incidencias from './pages/Incidencias';
 import Devoluciones from './pages/Devoluciones';
+import DevolucionesConFotos from './pages/DevolucionesConFotos';
 import Metricas from './pages/Metricas';
 import Uploads from './pages/Uploads';
 import Publicaciones from './pages/Publicaciones';
@@ -42,6 +43,7 @@ function Shell() {
             <Route path="/facturas" element={<Facturas />} />
             <Route path="/incidencias" element={<Incidencias />} />
             <Route path="/devoluciones" element={<AdminOnly><Devoluciones /></AdminOnly>} />
+            <Route path="/devoluciones/con-fotos" element={<AdminOnly><DevolucionesConFotos /></AdminOnly>} />
             <Route path="/metricas" element={<Metricas />} />
             <Route path="/publicaciones" element={<AdminOnly><Publicaciones /></AdminOnly>} />
             <Route path="/actualizacion-stock" element={<AdminOnly><ActualizacionStock /></AdminOnly>} />

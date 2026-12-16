@@ -3835,3 +3835,22 @@ falla, el concepto queda pendiente y visible.
 - **Pruebas:** `test_devoluciones_completa.py` 60/60; e2e y No entregados verifican que el
   comentario sobrevive a la resincronización; las demás suites y solo lectura en verde; build
   del frontend OK. No toca red ni sync → sin `api-guardian`.
+
+## 2026-12-16 (c) — Devoluciones: subsección «Con fotos»
+
+- **Pedido de Mario:** una subsección de Devoluciones con los casos que tienen foto, que se
+  llene sola, con # de mediación, unidades, SKU e incidencia, y con filtros.
+- **Diagnóstico (solo lectura en prod):** 1 foto en todo el sistema (JPG del 16-dic, reclamo
+  cerrado). La lista principal la habría escondido: por default filtra «En camino» y «Con
+  devolución física», y una pieza fotografiada casi siempre ya llegó.
+- **Decisiones de Mario:** incidencia = motivo del reclamo; subsección dentro de Devoluciones
+  (pestañas + subelemento del menú); sólo fotos subidas desde el 16-dic (sin importar la fecha
+  del caso); sólo JPG/PNG.
+- **Cambio:** `GET /api/devoluciones/con-fotos` + Excel, `FOTOS_DESDE`, página
+  `DevolucionesConFotos.jsx` con miniaturas; el panel de detalle y los helpers se extrajeron a
+  `components/devoluciones/` para compartirlos (subir una foto ahora también recarga la lista).
+  Sin tablas nuevas, sin red ni sync → sin `api-guardian`.
+- **Pruebas:** `test_devoluciones_con_fotos.py` 59/59; las demás suites de devoluciones y solo
+  lectura en verde; build del frontend OK (`CI=true`). Probado contra un backend local con BD
+  temporal (endpoint y ruta del frontend responden); no se revisó en navegador porque la
+  extensión de Chrome no estaba conectada.

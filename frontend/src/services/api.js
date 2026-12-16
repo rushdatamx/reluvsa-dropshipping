@@ -82,6 +82,9 @@ export const listarIncidencias = (params = {}) => api.get('/incidencias', { para
 export const listarDevoluciones = (params = {}) => api.get('/devoluciones', { params });
 export const exportarDevolucionesExcel = (params = {}) =>
   api.get('/devoluciones/export.xlsx', { params, responseType: 'blob' });
+export const listarDevolucionesConFotos = (params = {}) => api.get('/devoluciones/con-fotos', { params });
+export const exportarDevolucionesConFotosExcel = (params = {}) =>
+  api.get('/devoluciones/con-fotos/export.xlsx', { params, responseType: 'blob' });
 export const detalleDevolucion = (cuenta, id) => api.get(`/devoluciones/${cuenta}/${id}`);
 export const actualizarDevolucion = (cuenta, id, data) => api.patch(`/devoluciones/${cuenta}/${id}`, data);
 export const subirEvidenciaDevolucion = (cuenta, id, file) => {

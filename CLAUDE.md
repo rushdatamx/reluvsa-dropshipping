@@ -561,6 +561,10 @@ Convenciones:
 ### 📍 PRÓXIMA SESIÓN: en qué está el proyecto
 
 - **Devoluciones** — 📘 **antes de cualquier cambio leer `docs/devoluciones.md`** (guía interna).
+  ⭐ **2026-12-16 — Subsección «Con fotos»** (`/devoluciones/con-fotos`): entra sola todo caso
+  con foto JPG/PNG activa subida desde el 16-dic (sin corte del 7-dic ni defaults logísticos);
+  # de mediación, unidades, SKU, incidencia (= motivo), miniaturas, filtros y Excel. Ver
+  `docs/devoluciones.md` §5g.
   ⭐ **2026-12-16 — Devolución COMPLETA:** Revisado + foto JPG/PNG activa + comentario
   (uno por caso, editable). Se calcula al servir (`estado_completa`), con columna, filtro y
   Excel; aplica también a No entregado. 🔴 Nada se borra: una foto equivocada se **anula** con

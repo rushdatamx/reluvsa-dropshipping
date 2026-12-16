@@ -1,6 +1,6 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
-import { LayoutDashboard, ShoppingCart, FileText, AlertCircle, BarChart3, Upload, Users, LogOut, Store, PackagePlus, CarFront, ClipboardCheck, RotateCcw } from 'lucide-react';
+import { LayoutDashboard, ShoppingCart, FileText, AlertCircle, BarChart3, Upload, Users, LogOut, Store, PackagePlus, CarFront, ClipboardCheck, RotateCcw, Camera } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { cn } from '../lib/utils';
 
@@ -9,7 +9,8 @@ const NAV_ADMIN = [
   { to: '/ventas', label: 'Ventas y cruces', icon: ShoppingCart },
   { to: '/facturas', label: 'Facturas', icon: FileText },
   { to: '/incidencias', label: 'Incidencias', icon: AlertCircle },
-  { to: '/devoluciones', label: 'Devoluciones', icon: RotateCcw },
+  { to: '/devoluciones', label: 'Devoluciones', icon: RotateCcw, exact: true },
+  { to: '/devoluciones/con-fotos', label: 'Con fotos', icon: Camera, sub: true },
   { to: '/metricas', label: 'Métricas proveedores', icon: BarChart3 },
   { to: '/uploads', label: 'Cargar reportes', icon: Upload },
   { to: '/conciliacion-erp', label: 'Conciliación ERP', icon: ClipboardCheck },
@@ -41,19 +42,20 @@ export default function Sidebar() {
       </div>
 
       <nav className="flex-1 p-3 space-y-1">
-        {items.map(({ to, label, icon: Icon, exact }) => (
+        {items.map(({ to, label, icon: Icon, exact, sub }) => (
           <NavLink
             key={to}
             to={to}
             end={exact}
             className={({ isActive }) => cn(
               'flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors',
+              sub && 'ml-6 py-1.5 text-xs',
               isActive
                 ? 'bg-reluvsa-yellow text-reluvsa-black'
                 : 'text-gray-300 hover:bg-gray-800 hover:text-white'
             )}
           >
-            <Icon size={18} />
+            <Icon size={sub ? 15 : 18} />
             {label}
           </NavLink>
         ))}

@@ -7,8 +7,8 @@
 >   de producción y hallazgos H1–H6.
 > - `docs/albaranes-logistica-devoluciones.md`: contrato de estados logísticos y filtros.
 >
-> Última revisión: 2026-12-16 (**Comentario y estado Completa**, §5f; mediación reabierta
-> por RELUVSA/NEREUS, §5e). Antes:
+> Última revisión: 2026-12-16 (**subsección «Con fotos»**, §5g; comentario y estado Completa,
+> §5f; mediación reabierta por RELUVSA/NEREUS, §5e). Antes:
 > 2026-12-08 (casos "No entregado" sin reclamo, H7; "Sin devolución física" oculta por
 > default, §5b; **Fecha de vencimiento**, §5c).
 
@@ -36,7 +36,9 @@
 | API interna | `backend/routers/devoluciones.py` | `/api/devoluciones` (listar, detalle, revisado, evidencias) |
 | Esquema | `backend/database.py` | Tablas `ml_devoluciones`, `ml_postventa_sin_devolucion`, `ml_devolucion_archivos` y sus migraciones idempotentes |
 | Arranque | `backend/main.py` | `sync_devoluciones.iniciar_scheduler()` |
-| Pantalla | `frontend/src/pages/Devoluciones.jsx` | Tabla, filtros, panel de detalle, evidencias |
+| Pantalla | `frontend/src/pages/Devoluciones.jsx` | Lista principal: tabla y filtros |
+| Pantalla | `frontend/src/pages/DevolucionesConFotos.jsx` | Subsección «Con fotos» (§5g): miniaturas, filtros, Excel |
+| Componentes | `frontend/src/components/devoluciones/` | `DetalleDevolucion.jsx` (panel de detalle y evidencias, compartido), `formato.jsx` (etiquetas y helpers), `PestanasDevoluciones.jsx`, `useArrastreTabla.js` |
 | Cliente HTTP | `frontend/src/services/api.js` | `listarDevoluciones`, `detalleDevolucion`, `actualizarDevolucion`, `subirEvidenciaDevolucion`, `descargarEvidenciaDevolucion` |
 | No entregados | `backend/services/envios_no_entregados.py` | Escáner de ventas canceladas: `GET /shipments/{id}` (+ una vez `/orders/{id}`) → casos `origen='envio'`; `normalizar_envio_no_entregado` |
 | CLI | `backend/scripts/reprocesar_devoluciones.py` | Reprocesa casos guardados (`--cuenta`, `--solo-historial`, `--reaperturas`) |
@@ -258,12 +260,39 @@ Pedido de Mario: saber qué devoluciones quedaron atendidas.
   "N completas", checklist + comentario en el detalle, botones Anular/Restaurar. Excel:
   columnas "Comentario" y "Completa".
 
+## 5g. Subsección «Con fotos» (2026-12-16)
+
+Pedido de Mario: ver juntas las devoluciones que ya tienen foto, con # de mediación,
+unidades, SKU e incidencia, y con filtros.
+
+- **Entra sola** con al menos una **foto activa** (JPG/PNG no anulada; misma regla que
+  «Completa») **subida desde `FOTOS_DESDE`** = 16-dic-2026, medianoche de Monterrey
+  (`routers/devoluciones.py`). Al anular su última foto sale; al restaurarla vuelve.
+- **Universo propio:** NO aplica el corte de casos del 7-dic (`INICIO_VISIBLE`) ni los
+  defaults de la lista principal (En camino / con devolución física). Una pieza fotografiada
+  casi siempre ya llegó y la lista principal la escondería. Un caso viejo con foto nueva sí entra.
+- **Incidencia = `motivo`** del reclamo (decisión de Mario); en No entregado, el motivo de
+  cancelación. **# de mediación = `claim_id`**; en No entregado, el envío (`shipment_id`).
+  **Unidades** = `unidades_reclamadas` o, si falta, la suma de `productos[].unidades_vendidas`.
+- `GET /api/devoluciones/con-fotos` arma el universo con `_fotos_por_caso` (una consulta) y
+  `_caso` (reutilizado) más `fotos`, `num_fotos`, `ultima_foto_en/por`, `unidades`, `titulo`
+  y `numero_mediacion`. Orden: la foto más reciente primero. Excel en
+  `/con-fotos/export.xlsx` (mismos filtros y orden; RELUVSA/NEREUS). 🔴 Ambas rutas van
+  **antes** de `/{cuenta}/{claim_id}` o la del Excel caería en el detalle.
+- Pantalla: pestañas «Todas las devoluciones» / «Con fotos» y subelemento «Con fotos» en el
+  menú (`/devoluciones/con-fotos`). Miniaturas (hasta 3 + «+N») bajadas como blob porque la
+  descarga pide sesión. El panel de detalle es el mismo componente en las dos vistas; subir o
+  anular una foto recarga la lista que lo abrió.
+- Al implementarlo (2026-12-16) prod tenía 1 foto en todo el sistema, subida ese día.
+
 ## 6. API interna (`/api/devoluciones`, `require_admin` en todo el router)
 
 | Método | Ruta | Uso |
 |---|---|---|
 | GET | `/api/devoluciones` | Lista. Filtros: `cuenta`, `almacen`, `mediacion`, `revisado`, `estado_logistico` (default `en_camino`; también `entregado_al_vendedor`, `todos`, `preparacion`, `entregado`, `incidencia`, `cancelado`, `desconocido`), `fecha_desde`/`fecha_hasta` (de solicitud, inclusivas; en No entregado = fecha de no-entrega), `tipo` (`reclamo`/`no_entregado`), `vencimiento` (`24`/`48`/`72`/`vencido`/`sin_fecha`), `devolucion_fisica` (`si` default / `no` / `todas`, §5b), `mediacion_por` (`cliente`/`mercado_libre` = quién abrió; `vendedor` = RELUVSA/NEREUS abrió **o reabrió**, §5e), `completa` (`si`/`no`, §5f). Devuelve `total`, `completas`, `ocultos_sin_devolucion` (los que pasan los demás filtros pero quedan fuera por `devolucion_fisica=si`), `almacenes`, `sin_revisar`, `sin_mediacion`, `logistica_consultada_en` e `items` |
 | GET | `/api/devoluciones/export.xlsx` | Excel con los **mismos filtros y el mismo orden** que el listado (reusa `listar`); 24 columnas (incluye "Mediación reabierta por", "Comentario" y "Completa"), sin datos del comprador; fechas en hora de Monterrey. Es `def` (no `async`) |
+| GET | `/api/devoluciones/con-fotos` | Subsección «Con fotos» (§5g). Filtros: `cuenta`, `almacen`, `tipo`, `motivo`, `mediacion`, `mediacion_por`, `revisado`, `completa`, `foto_desde`/`foto_hasta` (fecha de la última foto, Monterrey), `q` (reclamo, envío, venta, pack o SKU). Devuelve `total`, `total_fotos`, `sin_revisar`, `completas`, `almacenes`, `motivos` e `items` |
+| GET | `/api/devoluciones/con-fotos/export.xlsx` | Excel de la subsección (21 columnas), mismos filtros y orden. `def` |
 | GET | `/api/devoluciones/{cuenta}/{claim_id}` | Detalle más la lista de evidencias |
 | PATCH | `/api/devoluciones/{cuenta}/{claim_id}` | `{"revisado": bool}` y/o `{"comentario": str}`; cualquier otro campo → 422; ninguno → 400 |
 | POST | `/api/devoluciones/{cuenta}/{claim_id}/evidencias` | JPG/PNG/PDF validados por firma; máx. 10 MB y 10 **activas** por caso (también hay trigger en BD) |
@@ -309,7 +338,10 @@ universo. No los filtres sólo en el React.
 15. **Completa se calcula, no se guarda, y nada se borra** (§5f): sólo JPG/PNG activas
     cuentan como foto; una evidencia equivocada se anula con motivo, nunca se elimina. Fijado
     en `test_devoluciones_completa.py`.
-16. **Cambios de esquema:** migración idempotente en `init_database()`, siguiendo
+16. **«Con fotos» entra sólo por foto activa JPG/PNG subida desde `FOTOS_DESDE`** (§5g), sin
+    el corte del 7-dic ni los defaults logísticos de la lista principal, y sin columna guardada.
+    Fijado en `test_devoluciones_con_fotos.py`.
+17. **Cambios de esquema:** migración idempotente en `init_database()`, siguiendo
     `_migrar_columna_logistica_devoluciones` y `_migrar_columnas_mediacion`.
 
 ## 8. Pruebas (correr con `backend/.venv/bin/python`)
@@ -322,6 +354,7 @@ universo. No los filtres sólo en el React.
 | `scripts/test_devoluciones_vencimiento.py` | Fecha de vencimiento: `/detail` en returns v2 y no en v1, responsable, permiso negado, entrega del retorno (un GET, corte), re-encolado de abiertos, orden por urgencia, filtro |
 | `scripts/test_devoluciones_reapertura.py` | Mediación reabierta (§5e): caso real 5630101349, `actions-history` sólo en recontact, errores, filtro `mediacion_por`, Excel RELUVSA/NEREUS, migración |
 | `scripts/test_devoluciones_completa.py` | Completa (§5f): las 3 condiciones, PDF no cuenta, comentario editable, anular/restaurar, cupo de activas, No entregado, filtro, Excel, migración |
+| `scripts/test_devoluciones_con_fotos.py` | «Con fotos» (§5g): entra por foto activa desde el corte, PDF/anulada/anterior no, caso viejo sí, sin defaults logísticos, No entregado, filtros, orden, Excel, lista principal intacta |
 | `scripts/test_logistica_devoluciones.py` | Normalización, privacidad, migración, refresco, filtros logísticos |
 | `scripts/test_ml_client_solo_lectura.py` | Allowlist, refresh, **401 de permiso sin refresh**, log sin secretos |
 | `scripts/test_sync_ml_e2e.py`, `test_sync_automatica.py`, `test_poda_notificaciones.py` | La cola compartida y el cliente |

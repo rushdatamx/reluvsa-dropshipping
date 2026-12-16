@@ -378,6 +378,185 @@ def exportar_excel(cuenta: Optional[str] = None, almacen: Optional[str] = None,
                              headers={"Content-Disposition": f"attachment; filename={nombre}"})
 
 
+# ── Subsección «Con fotos» (pedido de Mario, 2026-12-16) ────────────────────────
+# Un caso entra AUTOMÁTICAMENTE cuando tiene al menos una FOTO activa (JPG/PNG no
+# anulada, misma regla que «Completa») subida desde FOTOS_DESDE. Es un universo
+# propio: NO aplica el corte de casos del 7-dic (INICIO_VISIBLE) ni los defaults de la
+# lista principal (En camino / con devolución física), porque una pieza fotografiada
+# casi siempre ya llegó y quedaría escondida. Anular la última foto lo saca solo.
+FOTOS_DESDE = datetime(2026, 12, 16, 6, 0, tzinfo=timezone.utc)  # 16-dic, medianoche de Monterrey
+
+
+def _parse_utc(valor):
+    try:
+        dt = datetime.fromisoformat(str(valor).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _fotos_por_caso(conn):
+    """{(cuenta, claim_id): [fotos activas desde FOTOS_DESDE, de la más reciente a la más vieja]}."""
+    fotos = {}
+    for r in conn.execute("""SELECT id, cuenta_ml, claim_id, nombre_original, usuario, creado_en
+            FROM ml_devolucion_archivos WHERE anulada_en IS NULL AND tipo IN (?, ?)""", TIPOS_FOTO):
+        creado = _parse_utc(r["creado_en"])
+        if creado is None or creado < FOTOS_DESDE:
+            continue
+        fotos.setdefault((r["cuenta_ml"], r["claim_id"]), []).append(
+            {"id": r["id"], "nombre_original": r["nombre_original"], "usuario": r["usuario"],
+             "creado_en": r["creado_en"], "_dt": creado})
+    for lista in fotos.values():
+        lista.sort(key=lambda f: (f["_dt"], f["id"]), reverse=True)
+        for f in lista:
+            f.pop("_dt")
+    return fotos
+
+
+def _caso_con_fotos(conn, cuenta, claim_id, fotos):
+    item = _caso(conn, cuenta, claim_id)
+    es_envio = item.get("origen") == "envio"
+    item["fotos"] = fotos
+    item["num_fotos"] = len(fotos)
+    item["ultima_foto_en"] = fotos[0]["creado_en"]
+    item["ultima_foto_por"] = fotos[0]["usuario"]
+    unidades = item.get("unidades_reclamadas")
+    if unidades is None:
+        unidades = sum(p.get("unidades_vendidas") or 0 for p in item["productos"]) or None
+    item["unidades"] = unidades
+    titulos = [v["titulo"] for v in item["ventas"] if v.get("titulo")] or \
+              [p["titulo"] for p in item["productos"] if p.get("titulo")]
+    item["titulo"] = " · ".join(dict.fromkeys(titulos)) or None
+    item["numero_mediacion"] = item.get("shipment_id") if es_envio else item["claim_id"]
+    return item
+
+
+def _coincide_busqueda(item, q):
+    campos = (item.get("claim_id"), item.get("shipment_id"), item.get("numero_venta"),
+              item.get("order_id"), item.get("pack_id"), item.get("sku"))
+    return any(q in str(c).lower() for c in campos if c)
+
+
+@router.get("/con-fotos")
+def listar_con_fotos(cuenta: Optional[str] = None, almacen: Optional[str] = None,
+                     tipo: Optional[Literal["reclamo", "no_entregado"]] = None,
+                     motivo: Optional[str] = None, mediacion: Optional[bool] = None,
+                     mediacion_por: Optional[Literal["cliente", "vendedor", "mercado_libre"]] = None,
+                     revisado: Optional[bool] = None, completa: Optional[Literal["si", "no"]] = None,
+                     foto_desde: Optional[date] = None, foto_hasta: Optional[date] = None,
+                     q: Optional[str] = None):
+    if foto_desde and foto_hasta and foto_desde > foto_hasta:
+        raise HTTPException(422, "La fecha inicial debe ser anterior a la final")
+    with get_db() as conn:
+        fotos = _fotos_por_caso(conn)
+        universo = []
+        for (c, claim_id), lista in fotos.items():
+            try:
+                universo.append(_caso_con_fotos(conn, c, claim_id, lista))
+            except HTTPException:
+                continue  # foto de un caso que ya no existe: no se muestra
+    almacenes = sorted({a for i in universo for a in (i["almacen"] or "").split(", ") if a})
+    motivos = sorted({i["motivo"] for i in universo if i.get("motivo")})
+    origen = {"reclamo": "reclamo", "no_entregado": "envio"}.get(tipo)
+    q = (q or "").strip().lower()
+
+    def dia_foto(item):
+        local = _fecha_local(item["ultima_foto_en"])
+        return local.date() if local else None
+
+    items = [i for i in universo if (not cuenta or i["cuenta_ml"] == cuenta)
+             and (origen is None or i["origen"] == origen)
+             and (not almacen or almacen in (i["almacen"] or "").split(", "))
+             and (not motivo or i.get("motivo") == motivo)
+             and (mediacion is None or bool(i["mediacion"]) == mediacion)
+             and _coincide_mediacion_por(i, mediacion_por)
+             and (revisado is None or bool(i["revisado"]) == revisado)
+             and (completa is None or i["completa"] == (completa == "si"))
+             and (foto_desde is None or (dia_foto(i) is not None and dia_foto(i) >= foto_desde))
+             and (foto_hasta is None or (dia_foto(i) is not None and dia_foto(i) <= foto_hasta))
+             and (not q or _coincide_busqueda(i, q))]
+    items.sort(key=lambda i: (_parse_utc(i["ultima_foto_en"]), i["cuenta_ml"], i["claim_id"]), reverse=True)
+    return {"total": len(items), "total_fotos": sum(i["num_fotos"] for i in items),
+            "sin_revisar": sum(not i["revisado"] for i in items),
+            "completas": sum(bool(i["completa"]) for i in items),
+            "almacenes": almacenes, "motivos": motivos, "items": items}
+
+
+COLUMNAS_EXCEL_FOTOS = ["Cuenta", "Tipo", "# de mediación / envío", "Venta", "SKU", "Título", "Unidades",
+                        "Incidencia (motivo)", "Almacén", "Mediación", "Mediación iniciada por",
+                        "Mediación reabierta por", "Estado del reclamo", "Estado logístico", "Fotos",
+                        "Última foto", "Subida por", "Revisión", "Comentario", "Completa",
+                        "Fecha de solicitud"]
+
+
+def _fila_excel_fotos(item):
+    es_envio = item.get("origen") == "envio"
+    return [
+        _VENDEDOR.get(item.get("cuenta_ml"), item.get("cuenta_ml")),
+        "No entregado" if es_envio else "Reclamo",
+        item.get("numero_mediacion"),
+        item.get("numero_venta"),
+        item.get("sku"),
+        item.get("titulo"),
+        item.get("unidades"),
+        item.get("motivo"),
+        item.get("almacen"),
+        "No aplica" if es_envio else ("Con mediación" if item.get("mediacion") else "Sin mediación"),
+        "No aplica" if es_envio else _actor_mediacion(item, item.get("mediacion_iniciada_por")),
+        "No aplica" if es_envio else (_actor_mediacion(item, item["mediacion_reabierta_por"])
+                                      if item.get("mediacion_reabierta_por") else None),
+        "No aplica" if es_envio else {"opened": "Abierto", "closed": "Cerrado"}.get(item.get("estado_ml"), item.get("estado_ml")),
+        _ESTADOS_LOG.get(item.get("estado_logistico"), "Desconocido"),
+        item.get("num_fotos"),
+        _fecha_local(item.get("ultima_foto_en")),
+        item.get("ultima_foto_por"),
+        "Revisado" if item.get("revisado") else "Sin revisar",
+        item.get("comentario"),
+        _texto_completa(item),
+        _fecha_local(item.get("creado_ml")),
+    ]
+
+
+@router.get("/con-fotos/export.xlsx")
+def exportar_con_fotos(cuenta: Optional[str] = None, almacen: Optional[str] = None,
+                       tipo: Optional[Literal["reclamo", "no_entregado"]] = None,
+                       motivo: Optional[str] = None, mediacion: Optional[bool] = None,
+                       mediacion_por: Optional[Literal["cliente", "vendedor", "mercado_libre"]] = None,
+                       revisado: Optional[bool] = None, completa: Optional[Literal["si", "no"]] = None,
+                       foto_desde: Optional[date] = None, foto_hasta: Optional[date] = None,
+                       q: Optional[str] = None):
+    """Mismos filtros y mismo orden que la subsección. 🔴 `def`, no `async def` (§8.API)."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    from openpyxl.utils import get_column_letter
+    datos = listar_con_fotos(cuenta=cuenta, almacen=almacen, tipo=tipo, motivo=motivo,
+                             mediacion=mediacion, mediacion_por=mediacion_por, revisado=revisado,
+                             completa=completa, foto_desde=foto_desde, foto_hasta=foto_hasta, q=q)
+    libro = Workbook()
+    hoja = libro.active
+    hoja.title = "Con fotos"
+    hoja.append(COLUMNAS_EXCEL_FOTOS)
+    for celda in hoja[1]:
+        celda.font = Font(bold=True)
+        celda.fill = PatternFill("solid", fgColor="FFED00")
+    for item in datos["items"]:
+        hoja.append(_fila_excel_fotos(item))
+    for nombre in ("Última foto", "Fecha de solicitud"):
+        for celda in hoja[get_column_letter(COLUMNAS_EXCEL_FOTOS.index(nombre) + 1)][1:]:
+            celda.number_format = "dd/mm/yyyy hh:mm"
+    anchos = [11, 13, 20, 20, 18, 40, 10, 34, 18, 15, 20, 20, 16, 16, 8, 18, 24, 12, 40, 30, 18]
+    for i, ancho in enumerate(anchos, start=1):
+        hoja.column_dimensions[get_column_letter(i)].width = ancho
+    hoja.freeze_panes = "A2"
+    hoja.auto_filter.ref = hoja.dimensions
+    buf = io.BytesIO()
+    libro.save(buf)
+    nombre = f"devoluciones_con_fotos_{datetime.now(timezone.utc).date().isoformat()}.xlsx"
+    return StreamingResponse(iter([buf.getvalue()]),
+                             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": f"attachment; filename={nombre}"})
+
+
 @router.get("/{cuenta}/{claim_id}")
 def detalle(cuenta: str, claim_id: str):
     with get_db() as conn:
