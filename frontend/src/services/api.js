@@ -90,6 +90,9 @@ export const subirEvidenciaDevolucion = (cuenta, id, file) => {
 };
 export const descargarEvidenciaDevolucion = (cuenta, id, archivoId) =>
   api.get(`/devoluciones/${cuenta}/${id}/evidencias/${archivoId}`, { responseType: 'blob' });
+// Una evidencia subida por error no se borra: se anula (con motivo) o se restaura.
+export const anularEvidenciaDevolucion = (cuenta, id, archivoId, data) =>
+  api.patch(`/devoluciones/${cuenta}/${id}/evidencias/${archivoId}`, data);
 export const crearIncidencia = (payload) => api.post('/incidencias', payload);
 export const resolverIncidencia = (id) => api.patch(`/incidencias/${id}/resolver`);
 

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import PageHeader from '../components/PageHeader';
-import { actualizarDevolucion, descargarEvidenciaDevolucion, detalleDevolucion, exportarDevolucionesExcel, listarDevoluciones, subirEvidenciaDevolucion } from '../services/api';
+import { actualizarDevolucion, anularEvidenciaDevolucion, descargarEvidenciaDevolucion, detalleDevolucion, exportarDevolucionesExcel, listarDevoluciones, subirEvidenciaDevolucion } from '../services/api';
 
 const estadosLogisticos = [['en_camino', 'En camino'], ['todos', 'Todos'], ['preparacion', 'Preparación'], ['entregado', 'Entregado'], ['incidencia', 'Incidencia'], ['cancelado', 'Cancelado'], ['desconocido', 'Desconocido']];
 const logistica = (valor) => estadosLogisticos.find(([key]) => key === valor)?.[1] || 'Desconocido';
@@ -36,6 +36,13 @@ const SinDevolucion = ({ item }) => item.devolucion_fisica === false
 const responsables = { reluvsa: 'Responde RELUVSA', comprador: 'Turno del comprador', mediador: 'Turno de Mercado Libre', no_identificado: 'Responsable no informado' };
 const quienVence = (item) => item.vencimiento_tipo === 'revision' ? 'Revisar pieza devuelta' : (responsables[item.vencimiento_responsable] || null);
 
+// COMPLETA = Revisado + al menos una foto JPG/PNG activa + comentario (lo calcula el backend).
+const FALTANTES = { revisado: 'revisado', foto: 'foto', comentario: 'comentario' };
+const Completa = ({ item }) => item.completa
+  ? <span className="inline-block rounded bg-green-100 px-1.5 py-0.5 text-xs font-semibold text-green-800">Completa</span>
+  : <span><span className="inline-block rounded bg-gray-200 px-1.5 py-0.5 text-xs font-medium text-gray-700">Incompleta</span>
+      <span className="block text-xs text-gray-500 mt-1">Falta: {(item.faltantes || []).map((f) => FALTANTES[f] || f).join(' · ')}</span></span>;
+
 const mostrar = (value) => value === null || value === undefined || value === '' ? 'Sin dato' : value;
 
 // "reluvsa" (valor interno) = el vendedor de esa cuenta: principal RELUVSA, secundaria NEREUS.
@@ -48,7 +55,7 @@ const reabridor = (item) => esEnvio(item) ? 'No aplica' : (actorMediacion(item, 
 const MEDIACION_POR = new Set(['cliente', 'vendedor', 'mercado_libre']);
 
 export default function Devoluciones() {
-  const [filtros, setFiltros] = useState({ cuenta: '', almacen: '', mediacion: '', revisado: '', estado_logistico: 'en_camino', devolucion_fisica: 'si', fecha_desde: '', fecha_hasta: '', vencimiento: '', tipo: '' });
+  const [filtros, setFiltros] = useState({ cuenta: '', almacen: '', mediacion: '', revisado: '', estado_logistico: 'en_camino', devolucion_fisica: 'si', fecha_desde: '', fecha_hasta: '', vencimiento: '', tipo: '', completa: '' });
   const [ahora, setAhora] = useState(Date.now);
   useEffect(() => {
     const actualizar = () => setAhora(Date.now());
@@ -57,10 +64,13 @@ export default function Devoluciones() {
     document.addEventListener('visibilitychange', actualizar);
     return () => { clearInterval(timer); window.removeEventListener('focus', actualizar); document.removeEventListener('visibilitychange', actualizar); };
   }, []);
-  const [data, setData] = useState({ total: 0, ocultos_sin_devolucion: 0, sin_revisar: 0, sin_mediacion: 0, almacenes: [], items: [] });
+  const [data, setData] = useState({ total: 0, ocultos_sin_devolucion: 0, sin_revisar: 0, completas: 0, sin_mediacion: 0, almacenes: [], items: [] });
   const [detalle, setDetalle] = useState(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [comentario, setComentario] = useState('');
+  // El borrador del comentario se reinicia al abrir otro caso o al guardarse.
+  useEffect(() => { setComentario(detalle?.comentario || ''); }, [detalle?.cuenta_ml, detalle?.claim_id, detalle?.comentario]);
   // campo null = el orden del backend: del más urgente (vencidos) al que le faltan más
   // días, luego abiertos sin fecha y al final cerrados / No entregado.
   const [orden, setOrden] = useState({ campo: null, direccion: 'asc' });
@@ -130,7 +140,8 @@ export default function Devoluciones() {
   const marcar = async (field, value) => {
     setSaving(true);
     try {
-      setDetalle((await actualizarDevolucion(detalle.cuenta_ml, detalle.claim_id, { [field]: value })).data);
+      await actualizarDevolucion(detalle.cuenta_ml, detalle.claim_id, { [field]: value });
+      await abrir(detalle);  // el PATCH no trae las evidencias: se recarga el detalle completo
       await cargar();
     } catch (e) { setError(e.response?.data?.detail || 'No se pudo guardar'); }
     finally { setSaving(false); }
@@ -142,6 +153,21 @@ export default function Devoluciones() {
       for (const file of files) await subirEvidenciaDevolucion(detalle.cuenta_ml, detalle.claim_id, file);
       await abrir(detalle);
     } catch (e) { setError(e.response?.data?.detail || 'No se pudo subir la evidencia'); }
+    finally { setSaving(false); }
+  };
+  const anular = async (archivo, anulada) => {
+    let motivo;
+    if (anulada) {
+      motivo = window.prompt(`Motivo para anular «${archivo.nombre_original}» (el archivo no se borra):`);
+      if (motivo === null) return;
+      if (!motivo.trim()) { setError('Indica el motivo para anular la evidencia'); return; }
+    }
+    setSaving(true);
+    try {
+      setDetalle((await anularEvidenciaDevolucion(detalle.cuenta_ml, detalle.claim_id, archivo.id, { anulada, motivo })).data);
+      await cargar();
+      setError('');
+    } catch (e) { setError(e.response?.data?.detail || 'No se pudo actualizar la evidencia'); }
     finally { setSaving(false); }
   };
   const descargar = async (archivo) => {
@@ -175,6 +201,7 @@ export default function Devoluciones() {
       if (campo === 'numero_venta') return item.numero_venta;
       if (campo === 'estado') return item.estado_devolucion || item.estado_ml;
       if (campo === 'origen') return tipoCaso(item);
+      if (campo === 'completa') return item.completa ? 'Completa' : 'Incompleta';
       if (campo === 'estado_devolucion') return estadoDevolucion(item);
       return item[campo];
     };
@@ -221,13 +248,14 @@ export default function Devoluciones() {
       {filtro('almacen', 'Almacén', [['', 'Todos'], ...almacenes.map((a) => [a, a])])}
       {filtro('mediacion', 'Mediación', [['', 'Todas'], ['true', 'Con mediación'], ['false', 'Sin mediación'], ['cliente', 'Abierta por el cliente'], ['vendedor', 'Abierta o reabierta por RELUVSA/NEREUS'], ['mercado_libre', 'Abierta por Mercado Libre']])}
       {filtro('revisado', 'Revisado', [['', 'Todos'], ['true', 'Revisado'], ['false', 'Sin revisar']])}
+      {filtro('completa', 'Completa', [['', 'Todas'], ['si', 'Completas'], ['no', 'Incompletas']])}
       {filtro('vencimiento', 'Vencimiento', [['', 'Todos'], ['24', 'Próximas 24 horas'], ['48', 'Próximas 48 horas'], ['72', 'Próximas 72 horas'], ['vencido', 'Vencidos'], ['sin_fecha', 'Sin fecha informada']])}
       {[['fecha_desde', 'Solicitud desde'], ['fecha_hasta', 'Solicitud hasta']].map(([key, label]) => <label key={key} className="text-sm text-gray-600">{label}
         <input type="date" className="ml-2 border rounded px-2 py-1" value={filtros[key]} onChange={(e) => setFiltros({ ...filtros, [key]: e.target.value })} />
       </label>)}
     </div>
     <p className="text-xs text-gray-500 mb-3">Plazo para responder informado por ML · Horario de Monterrey · Última consulta logística del conjunto: {data.logistica_consultada_en ? fecha(data.logistica_consultada_en) : 'Pendiente de consulta en uno o más casos'}. Refresco cada seis horas; cada caso muestra la fecha de sus datos.</p>
-    <div className="flex flex-wrap items-center gap-4 text-sm mb-4"><strong>{data.total} casos</strong><span>{data.sin_revisar} sin revisar</span><span>{data.sin_mediacion} sin mediación</span>
+    <div className="flex flex-wrap items-center gap-4 text-sm mb-4"><strong>{data.total} casos</strong><span>{data.sin_revisar} sin revisar</span><span>{data.completas} completas</span><span>{data.sin_mediacion} sin mediación</span>
       {data.ocultos_sin_devolucion > 0 && <button type="button" className="text-gray-500 underline hover:text-blue-700" onClick={() => setFiltros({ ...filtros, devolucion_fisica: 'todas' })}>{data.ocultos_sin_devolucion} sin devolución física ocultos · ver</button>}
       <button type="button" onClick={exportar} disabled={exportando || !data.total}
         title="Descarga los casos con los filtros actuales, ordenados por urgencia"
@@ -238,7 +266,7 @@ export default function Devoluciones() {
     <div ref={tablaRef} onMouseDown={iniciarArrastre} onClickCapture={anularClicTrasArrastre}
       className={`overflow-auto max-h-[75vh] bg-white rounded-lg border select-none ${arrastrando ? 'cursor-grabbing' : 'cursor-grab'}`}>
       <table className="min-w-full text-sm"><thead className="bg-gray-50 text-left"><tr>
-        {encabezado('Tipo', 'origen')}{encabezado('Cuenta', 'cuenta_ml')}{encabezado('Venta', 'numero_venta')}{encabezado('SKU', 'sku')}{encabezado('Fecha de vencimiento', 'vencimiento')}{encabezado('Albarán', 'albaran')}{encabezado('Fecha albarán', 'fecha_albaran')}{encabezado('Estado logístico', 'estado_logistico')}{encabezado('Reclamo', 'estado_ml')}{encabezado('Devolución', 'estado_devolucion')}{encabezado('Mediación', 'mediacion')}{encabezado('Mediación iniciada por', 'mediacion_iniciada_por')}{encabezado('Reabierta por', 'mediacion_reabierta_por')}{encabezado('Revisión', 'revisado')}
+        {encabezado('Tipo', 'origen')}{encabezado('Cuenta', 'cuenta_ml')}{encabezado('Venta', 'numero_venta')}{encabezado('SKU', 'sku')}{encabezado('Fecha de vencimiento', 'vencimiento')}{encabezado('Albarán', 'albaran')}{encabezado('Fecha albarán', 'fecha_albaran')}{encabezado('Estado logístico', 'estado_logistico')}{encabezado('Reclamo', 'estado_ml')}{encabezado('Devolución', 'estado_devolucion')}{encabezado('Mediación', 'mediacion')}{encabezado('Mediación iniciada por', 'mediacion_iniciada_por')}{encabezado('Reabierta por', 'mediacion_reabierta_por')}{encabezado('Revisión', 'revisado')}{encabezado('Completa', 'completa')}
       </tr></thead><tbody>{itemsOrdenados.map((item) => <tr key={`${item.cuenta_ml}-${item.claim_id}`} className={`border-t hover:bg-gray-50 ${arrastrando ? '' : 'cursor-pointer'}`} onClick={() => abrir(item)}>
         <td className="p-3 whitespace-nowrap"><span className={esEnvio(item) ? 'text-amber-800 font-medium' : ''}>{tipoCaso(item)}</span><SinDevolucion item={item} /></td>
         <td className="p-3">{item.cuenta_ml === 'principal' ? 'Principal' : 'Secundaria'}</td>
@@ -249,7 +277,7 @@ export default function Devoluciones() {
           {(item.envios || []).filter(e => e.estado_logistico === 'entregado').map((e, idx) => <span key={idx} className="block text-xs text-gray-600">Entregado a {destino(e.destino)}</span>)}
           <span className="block text-xs text-gray-500">Consulta: {item.logistica_consultada_en ? fecha(item.logistica_consultada_en) : 'Pendiente'}</span></td>
         <td className="p-3">{esEnvio(item) ? 'No aplica' : mostrar(item.estado_ml)}</td><td className="p-3">{mostrar(estadoDevolucion(item))}</td>
-        <td className="p-3">{esEnvio(item) ? 'No aplica' : item.mediacion ? 'Con mediación' : 'Sin mediación'}</td><td className="p-3">{iniciador(item)}</td><td className="p-3">{reabridor(item)}</td><td className="p-3">{item.revisado ? 'Revisado' : 'Sin revisar'}</td>
+        <td className="p-3">{esEnvio(item) ? 'No aplica' : item.mediacion ? 'Con mediación' : 'Sin mediación'}</td><td className="p-3">{iniciador(item)}</td><td className="p-3">{reabridor(item)}</td><td className="p-3">{item.revisado ? 'Revisado' : 'Sin revisar'}</td><td className="p-3 whitespace-nowrap"><Completa item={item} /></td>
       </tr>)}</tbody></table>
       {!itemsFiltrados.length && <p className="p-6 text-gray-500">No hay devoluciones para estos filtros.</p>}
     </div>
@@ -291,15 +319,36 @@ export default function Devoluciones() {
         <h3 className="font-semibold mb-2">Productos</h3>
         <ul className="mb-6 text-sm space-y-1">{(detalle.productos.length ? detalle.productos : detalle.ventas).map((p, idx) =>
           <li key={idx} className="border rounded p-2">{mostrar(p.sku)} · {mostrar(p.titulo)}{p.unidades_vendidas ? ` · ${p.unidades_vendidas} vendidas` : ''}</li>)}</ul>
+        <h3 className="font-semibold mb-2">Estado de la devolución</h3>
+        <div className="mb-4 rounded border p-3 text-sm">
+          <div className="mb-2"><Completa item={detalle} /></div>
+          <ul className="space-y-1">
+            {[['revisado', 'Marcada como revisada'], ['foto', 'Al menos una foto (JPG o PNG) anexada'], ['comentario', 'Comentario capturado']].map(([clave, texto]) => {
+              const ok = !(detalle.faltantes || []).includes(clave);
+              return <li key={clave} className={ok ? 'text-green-700' : 'text-gray-500'}>{ok ? '✓' : '✗'} {texto}</li>;
+            })}
+          </ul>
+        </div>
+        <h3 className="font-semibold mb-2">Comentario</h3>
+        <textarea className="w-full border rounded p-2 text-sm" rows={3} maxLength={2000} disabled={saving}
+          value={comentario} onChange={(e) => setComentario(e.target.value)} placeholder="Qué se revisó, estado de la pieza, acuerdos… (sin datos del comprador)" />
+        <div className="flex items-center gap-3 mb-6 mt-1">
+          <button type="button" disabled={saving || comentario.trim() === (detalle.comentario || '').trim()}
+            onClick={() => marcar('comentario', comentario)} className="border rounded px-3 py-1.5 text-sm disabled:opacity-50">Guardar comentario</button>
+          <span className="text-xs text-gray-500">{detalle.comentario_fecha ? `Última edición: ${detalle.comentario_usuario} · ${fecha(detalle.comentario_fecha)}` : 'Sin comentario'} · {comentario.length}/2000</span>
+        </div>
         <div className="flex gap-3 mb-2">
           <button disabled={saving} onClick={() => marcar('revisado', !detalle.revisado)} className="border rounded px-3 py-2 text-sm">{detalle.revisado ? 'Revisado ✓' : 'Sin revisar'}</button>
         </div>
         <p className="text-xs text-gray-500 mb-6">Mediación: {esEnvio(detalle) ? 'No aplica (sin reclamo)' : detalle.mediacion ? 'Con mediación (estado derivado de Mercado Libre)' : 'Sin mediación (estado derivado de Mercado Libre)'}. Último cambio interno: {detalle.seguimiento_usuario || 'Sin cambios'} · {fecha(detalle.seguimiento_fecha)}.</p>
         <h3 className="font-semibold mb-2">Evidencia</h3>
-        <p className="text-xs text-gray-500 mb-2">JPG, PNG o PDF · máximo 10 MB cada uno · 10 archivos por caso</p>
+        <p className="text-xs text-gray-500 mb-2">JPG, PNG o PDF · máximo 10 MB cada uno · 10 archivos activos por caso · Sólo JPG/PNG cuentan como foto. Un archivo subido por error se anula (no se borra).</p>
         <input type="file" accept="image/jpeg,image/png,application/pdf" multiple disabled={saving} onChange={(e) => { subir([...e.target.files]); e.target.value = ''; }} />
-        <ul className="mt-3 text-sm space-y-2">{(detalle.evidencias || []).map((a) => <li key={a.id}>
-          <button className="text-blue-700 underline" onClick={() => descargar(a)}>{a.nombre_original}</button> <span className="text-gray-500">· {a.usuario} · {fecha(a.creado_en)}</span>
+        <ul className="mt-3 text-sm space-y-2">{(detalle.evidencias || []).map((a) => <li key={a.id} className={a.anulada_en ? 'text-gray-400' : ''}>
+          <button className={`underline ${a.anulada_en ? 'line-through text-gray-400' : 'text-blue-700'}`} onClick={() => descargar(a)}>{a.nombre_original}</button>
+          {' '}<span className="text-gray-500">· {a.es_foto ? 'Foto' : 'PDF (no cuenta como foto)'} · {a.usuario} · {fecha(a.creado_en)}</span>
+          {' '}<button type="button" disabled={saving} onClick={() => anular(a, !a.anulada_en)} className="ml-1 text-xs border rounded px-2 py-0.5 text-gray-700 disabled:opacity-50">{a.anulada_en ? 'Restaurar' : 'Anular'}</button>
+          {a.anulada_en && <span className="block text-xs">Anulada por {a.anulada_por} · {fecha(a.anulada_en)} · Motivo: {a.anulada_motivo}</span>}
         </li>)}</ul>
       </section>
     </div>}

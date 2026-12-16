@@ -3810,3 +3810,28 @@ falla, el concepto queda pendiente y visible.
   traducir por ahora.
 - **Pruebas:** `test_devoluciones_reapertura.py` 37/37; las demás suites de devoluciones,
   solo lectura y sync siguen en verde; build del frontend OK.
+
+## 2026-12-16 (b) — Devoluciones: comentario y estado "Completa"
+
+- **Pedido de Mario:** que el usuario pueda saber qué devoluciones quedaron atendidas. Una
+  devolución está **COMPLETA** si tiene Revisado ✓ + foto anexada + comentario. El comentario
+  no existía; Revisado y evidencias sí.
+- **Diagnóstico (solo lectura en prod):** de 84 casos visibles (corte 7-dic) sólo 2 estaban
+  revisados y había 1 evidencia en toda la historia. Al salir, casi todos aparecen como
+  Incompleta: es esperado.
+- **Decisiones de Mario:** un solo comentario por caso, editable; sólo JPG/PNG cuentan como
+  foto (un PDF se sigue subiendo, pero no cuenta); "Completa" automática, sin botón; aplica
+  también a No entregado; nada se borra, pero hay que poder corregir lo subido por error.
+- **Cambio:** columnas `comentario`, `comentario_usuario`, `comentario_fecha` en
+  `ml_devoluciones`; `anulada_en/por/motivo` en `ml_devolucion_archivos`. La foto subida por
+  error se **anula con motivo** (sigue visible y descargable, no cuenta ni ocupa cupo) y se
+  puede restaurar. El cupo de 10 cuenta sólo activas (triggers recreados por
+  `_migrar_comentario_y_anulacion_devoluciones`). `completa` y `faltantes` se calculan en
+  `estado_completa` al servir. Filtro `completa=si|no`, contador `completas`, columna
+  "Completa" con lo que falta, checklist y comentario en el detalle, Excel con "Comentario" y
+  "Completa" (24 columnas; las fechas se formatean buscando la columna por nombre).
+- **Bug de paso corregido:** al marcar Revisado, el panel de detalle perdía la lista de
+  evidencias (el PATCH no las devuelve); ahora recarga el detalle completo.
+- **Pruebas:** `test_devoluciones_completa.py` 60/60; e2e y No entregados verifican que el
+  comentario sobrevive a la resincronización; las demás suites y solo lectura en verde; build
+  del frontend OK. No toca red ni sync → sin `api-guardian`.

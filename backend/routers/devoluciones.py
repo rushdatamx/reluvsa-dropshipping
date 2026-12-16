@@ -43,15 +43,47 @@ def _desde_corte(item):
     return creado >= INICIO_VISIBLE
 
 
+MAX_COMENTARIO = 2000
+MAX_MOTIVO_ANULACION = 300
+TIPOS_FOTO = ("image/jpeg", "image/png")
+
+
 class Seguimiento(BaseModel):
     revisado: Optional[bool] = None
+    comentario: Optional[str] = None
 
     class Config:
         extra = "forbid"
 
 
+class AnulacionEvidencia(BaseModel):
+    anulada: bool
+    motivo: Optional[str] = None
+
+    class Config:
+        extra = "forbid"
+
+
+def estado_completa(item):
+    """COMPLETA (pedido de Mario, 2026-12-16) = Revisado + al menos una FOTO activa
+    (JPG/PNG no anulada; un PDF no cuenta) + comentario no vacío. Se calcula al servir,
+    nunca se guarda: si alguien quita el check, anula la foto o vacía el comentario, el
+    caso deja de estar completo solo. Aplica a reclamos y a No entregado."""
+    faltantes = []
+    if not item.get("revisado"):
+        faltantes.append("revisado")
+    if not item.get("fotos_validas"):
+        faltantes.append("foto")
+    if not (item.get("comentario") or "").strip():
+        faltantes.append("comentario")
+    return {"completa": not faltantes, "faltantes": faltantes}
+
+
 def _caso(conn, cuenta, claim_id):
-    row = conn.execute("SELECT * FROM ml_devoluciones WHERE cuenta_ml=? AND claim_id=?", (cuenta, claim_id)).fetchone()
+    row = conn.execute("""SELECT d.*, (SELECT COUNT(*) FROM ml_devolucion_archivos a
+            WHERE a.cuenta_ml=d.cuenta_ml AND a.claim_id=d.claim_id AND a.anulada_en IS NULL
+            AND a.tipo IN (?, ?)) AS fotos_validas
+        FROM ml_devoluciones d WHERE d.cuenta_ml=? AND d.claim_id=?""", (*TIPOS_FOTO, cuenta, claim_id)).fetchone()
     if not row:
         raise HTTPException(404, "Devolución no encontrada")
     item = dict(row)
@@ -91,6 +123,7 @@ def _caso(conn, cuenta, claim_id):
     item["fecha_albaran"] = next((v["fecha_albaran"] for v in ventas if v["fecha_albaran"]), None)
     raw_envio = item.pop("raw_envio", None)
     item.pop("raw_detail", None)
+    item.update(estado_completa(item))
     item.update(calcular_vencimiento(item.get("origen"), item.get("estado_ml"), item.get("fecha_limite"),
                                      item.get("vencimiento_responsable"), item.get("retorno_entregado_en")))
     if es_envio:
@@ -135,7 +168,8 @@ def listar(cuenta: Optional[str] = None, almacen: Optional[str] = None,
            vencimiento: Optional[Literal["24", "48", "72", "vencido", "sin_fecha"]] = None,
            tipo: Optional[Literal["reclamo", "no_entregado"]] = None,
            devolucion_fisica: Literal["si", "no", "todas"] = "si",
-           mediacion_por: Optional[Literal["cliente", "vendedor", "mercado_libre"]] = None):
+           mediacion_por: Optional[Literal["cliente", "vendedor", "mercado_libre"]] = None,
+           completa: Optional[Literal["si", "no"]] = None):
     if fecha_desde and fecha_hasta and fecha_desde > fecha_hasta:
         raise HTTPException(422, "La fecha inicial debe ser anterior a la final")
     with get_db() as conn:
@@ -150,6 +184,7 @@ def listar(cuenta: Optional[str] = None, almacen: Optional[str] = None,
              and (mediacion is None or bool(i["mediacion"]) == mediacion)
              and (revisado is None or bool(i["revisado"]) == revisado)
              and _coincide_mediacion_por(i, mediacion_por)
+             and (completa is None or i["completa"] == (completa == "si"))
              and _coincide_estado_logistico(i, estado_logistico)
              and (fecha_desde is None or (i["creado_ml"] or "")[:10] >= fecha_desde.isoformat())
              and (fecha_hasta is None or bool(i["creado_ml"]) and i["creado_ml"][:10] <= fecha_hasta.isoformat())]
@@ -179,6 +214,7 @@ def listar(cuenta: Optional[str] = None, almacen: Optional[str] = None,
     ahora = datetime.now(timezone.utc)
     items.sort(key=lambda i: clave_urgencia(i, ahora))
     return {"total": len(items), "almacenes": almacenes, "ocultos_sin_devolucion": ocultos_sin_devolucion, "sin_revisar": sum(not i["revisado"] for i in items),
+            "completas": sum(bool(i["completa"]) for i in items),
             "sin_mediacion": sum(not i["mediacion"] for i in items),
             "logistica_consultada_en": min((i["logistica_consultada_en"] for i in items), default=None)
                 if all(i["logistica_consultada_en"] for i in items) else None,
@@ -214,7 +250,7 @@ _SUBESTADOS = {"returned": "Devuelto al remitente", "returning_to_sender": "En r
 COLUMNAS_EXCEL = ["Tipo", "Cuenta", "Venta", "Reclamo / envío", "SKU", "Almacén", "Fecha de vencimiento",
                   "Plazo", "Quién debe actuar", "Albarán", "Fecha albarán", "Estado logístico",
                   "Estado del reclamo", "Devolución", "Mediación", "Mediación iniciada por",
-                  "Mediación reabierta por", "Revisión",
+                  "Mediación reabierta por", "Revisión", "Comentario", "Completa",
                   "Unidades reclamadas", "Motivo", "Devolución física", "Fecha de solicitud"]
 
 
@@ -250,6 +286,15 @@ def _texto_plazo(item, ahora):
     return f"Vencido hace {duracion}" if restante <= 0 else f"Vence en {duracion}"
 
 
+_FALTANTES = {"revisado": "revisado", "foto": "foto", "comentario": "comentario"}
+
+
+def _texto_completa(item):
+    if item.get("completa"):
+        return "Sí"
+    return "No: falta " + ", ".join(_FALTANTES.get(f, f) for f in item.get("faltantes") or [])
+
+
 def _fila_excel(item, ahora):
     es_envio = item.get("origen") == "envio"
     quien = ("Revisar pieza devuelta" if item.get("vencimiento_tipo") == "revision"
@@ -280,6 +325,8 @@ def _fila_excel(item, ahora):
         "No aplica" if es_envio else (_actor_mediacion(item, item["mediacion_reabierta_por"])
                                       if item.get("mediacion_reabierta_por") else None),
         "Revisado" if item.get("revisado") else "Sin revisar",
+        item.get("comentario"),
+        _texto_completa(item),
         item.get("unidades_reclamadas"),
         item.get("motivo"),
         "Sí" if item.get("devolucion_fisica") else f"No: {item.get('sin_devolucion_motivo') or 'sin detalle'}",
@@ -295,14 +342,15 @@ def exportar_excel(cuenta: Optional[str] = None, almacen: Optional[str] = None,
                    vencimiento: Optional[Literal["24", "48", "72", "vencido", "sin_fecha"]] = None,
                    tipo: Optional[Literal["reclamo", "no_entregado"]] = None,
                    devolucion_fisica: Literal["si", "no", "todas"] = "si",
-                   mediacion_por: Optional[Literal["cliente", "vendedor", "mercado_libre"]] = None):
+                   mediacion_por: Optional[Literal["cliente", "vendedor", "mercado_libre"]] = None,
+                   completa: Optional[Literal["si", "no"]] = None):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
     from openpyxl.utils import get_column_letter
     datos = listar(cuenta=cuenta, almacen=almacen, mediacion=mediacion, revisado=revisado,
                    estado_logistico=estado_logistico, fecha_desde=fecha_desde, fecha_hasta=fecha_hasta,
                    vencimiento=vencimiento, tipo=tipo, devolucion_fisica=devolucion_fisica,
-                   mediacion_por=mediacion_por)
+                   mediacion_por=mediacion_por, completa=completa)
     ahora = datetime.now(timezone.utc)
     libro = Workbook()
     hoja = libro.active
@@ -313,10 +361,11 @@ def exportar_excel(cuenta: Optional[str] = None, almacen: Optional[str] = None,
         celda.fill = PatternFill("solid", fgColor="FFED00")
     for item in datos["items"]:
         hoja.append(_fila_excel(item, ahora))
-    for col in ("G", "V"):
-        for celda in hoja[col][1:]:
+    # Columnas de fecha por NOMBRE (con letras fijas se recorren al agregar columnas).
+    for nombre in ("Fecha de vencimiento", "Fecha de solicitud"):
+        for celda in hoja[get_column_letter(COLUMNAS_EXCEL.index(nombre) + 1)][1:]:
             celda.number_format = "dd/mm/yyyy hh:mm"
-    anchos = [13, 11, 20, 16, 18, 18, 18, 22, 24, 14, 14, 30, 16, 20, 15, 20, 20, 12, 10, 34, 40, 18]
+    anchos = [13, 11, 20, 16, 18, 18, 18, 22, 24, 14, 14, 30, 16, 20, 15, 20, 20, 12, 40, 30, 10, 34, 40, 18]
     for i, ancho in enumerate(anchos, start=1):
         hoja.column_dimensions[get_column_letter(i)].width = ancho
     hoja.freeze_panes = "A2"
@@ -333,22 +382,34 @@ def exportar_excel(cuenta: Optional[str] = None, almacen: Optional[str] = None,
 def detalle(cuenta: str, claim_id: str):
     with get_db() as conn:
         item = _caso(conn, cuenta, claim_id)
-        item["evidencias"] = [dict(r) for r in conn.execute("""SELECT id, nombre_original, tipo, tamano,
-            usuario, creado_en FROM ml_devolucion_archivos WHERE cuenta_ml=? AND claim_id=? ORDER BY id""",
-            (cuenta, claim_id))]
+        item["evidencias"] = [{**dict(r), "es_foto": r["tipo"] in TIPOS_FOTO}
+            for r in conn.execute("""SELECT id, nombre_original, tipo, tamano, usuario, creado_en,
+            anulada_en, anulada_por, anulada_motivo FROM ml_devolucion_archivos
+            WHERE cuenta_ml=? AND claim_id=? ORDER BY id""", (cuenta, claim_id))]
     return item
 
 
 @router.patch("/{cuenta}/{claim_id}")
 def seguimiento(cuenta: str, claim_id: str, payload: Seguimiento, user: UserInfo = Depends(require_admin)):
-    if payload.revisado is None:
-        raise HTTPException(400, "Indica una marca para actualizar")
+    if payload.revisado is None and payload.comentario is None:
+        raise HTTPException(400, "Indica una marca o un comentario para actualizar")
+    comentario = None
+    if payload.comentario is not None:
+        comentario = payload.comentario.strip()
+        if len(comentario) > MAX_COMENTARIO:
+            raise HTTPException(400, f"El comentario admite máximo {MAX_COMENTARIO} caracteres")
+    ahora = datetime.now(timezone.utc).isoformat()
     with get_db() as conn:
         _caso(conn, cuenta, claim_id)
-        conn.execute("""UPDATE ml_devoluciones SET revisado=?, seguimiento_usuario=?, seguimiento_fecha=?
-            WHERE cuenta_ml=? AND claim_id=?""",
-            (int(payload.revisado),
-             user.email, datetime.now(timezone.utc).isoformat(), cuenta, claim_id))
+        if payload.revisado is not None:
+            conn.execute("""UPDATE ml_devoluciones SET revisado=?, seguimiento_usuario=?, seguimiento_fecha=?
+                WHERE cuenta_ml=? AND claim_id=?""",
+                (int(payload.revisado), user.email, ahora, cuenta, claim_id))
+        if payload.comentario is not None:
+            # Un solo comentario, editable: se reescribe. Vacío = sin comentario (NULL).
+            conn.execute("""UPDATE ml_devoluciones SET comentario=?, comentario_usuario=?, comentario_fecha=?
+                WHERE cuenta_ml=? AND claim_id=?""",
+                (comentario or None, user.email, ahora, cuenta, claim_id))
         return _caso(conn, cuenta, claim_id)
 
 
@@ -357,8 +418,8 @@ async def subir_evidencia(cuenta: str, claim_id: str, file: UploadFile = File(..
                          user: UserInfo = Depends(require_admin)):
     with get_db() as conn:
         _caso(conn, cuenta, claim_id)
-        count = conn.execute("SELECT COUNT(*) FROM ml_devolucion_archivos WHERE cuenta_ml=? AND claim_id=?",
-                             (cuenta, claim_id)).fetchone()[0]
+        count = conn.execute("""SELECT COUNT(*) FROM ml_devolucion_archivos
+            WHERE cuenta_ml=? AND claim_id=? AND anulada_en IS NULL""", (cuenta, claim_id)).fetchone()[0]
         if count >= 10:
             raise HTTPException(400, "Máximo 10 archivos por devolución")
     content = await file.read(MAX_FILE + 1)
@@ -393,6 +454,34 @@ async def subir_evidencia(cuenta: str, claim_id: str, file: UploadFile = File(..
         target.unlink(missing_ok=True)
         raise
     return {"ok": True}
+
+
+@router.patch("/{cuenta}/{claim_id}/evidencias/{archivo_id}")
+def anular_evidencia(cuenta: str, claim_id: str, archivo_id: int, payload: AnulacionEvidencia,
+                     user: UserInfo = Depends(require_admin)):
+    """Una evidencia subida por error NO se borra: se anula (con motivo) o se restaura.
+    El archivo se conserva y sigue descargable; anulada no cuenta como foto ni ocupa cupo."""
+    motivo = (payload.motivo or "").strip()
+    if payload.anulada and not motivo:
+        raise HTTPException(400, "Indica el motivo para anular la evidencia")
+    if len(motivo) > MAX_MOTIVO_ANULACION:
+        raise HTTPException(400, f"El motivo admite máximo {MAX_MOTIVO_ANULACION} caracteres")
+    with get_db() as conn:
+        _caso(conn, cuenta, claim_id)
+        row = conn.execute("""SELECT anulada_en FROM ml_devolucion_archivos
+            WHERE id=? AND cuenta_ml=? AND claim_id=?""", (archivo_id, cuenta, claim_id)).fetchone()
+        if not row:
+            raise HTTPException(404, "Archivo no encontrado")
+        try:
+            if payload.anulada:
+                conn.execute("""UPDATE ml_devolucion_archivos SET anulada_en=?, anulada_por=?, anulada_motivo=?
+                    WHERE id=?""", (datetime.now(timezone.utc).isoformat(), user.email, motivo, archivo_id))
+            elif row["anulada_en"]:
+                conn.execute("""UPDATE ml_devolucion_archivos SET anulada_en=NULL, anulada_por=NULL,
+                    anulada_motivo=NULL WHERE id=?""", (archivo_id,))
+        except sqlite3.IntegrityError:
+            raise HTTPException(400, "Máximo 10 archivos por devolución")
+    return detalle(cuenta, claim_id)
 
 
 @router.get("/{cuenta}/{claim_id}/evidencias/{archivo_id}")

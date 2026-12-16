@@ -108,8 +108,12 @@ try:
     changed = client.patch("/api/devoluciones/principal/101", json={"revisado": True}).json()
     assert changed["mediacion"] and changed["revisado"] and changed["seguimiento_usuario"] == "admin@test.mx"
     assert client.patch("/api/devoluciones/principal/101", json={"mediacion": False}).status_code == 422
+    assert client.patch("/api/devoluciones/principal/101", json={"comentario": "Pieza revisada"}).status_code == 200
     sync_devoluciones.procesar_reclamo("principal", "101")
-    assert client.get("/api/devoluciones/principal/101").json()["revisado"] == 1
+    tras_sync = client.get("/api/devoluciones/principal/101").json()
+    assert tras_sync["revisado"] == 1
+    # El comentario (Devolución completa, 2026-12-16) también sobrevive a la resincronización.
+    assert tras_sync["comentario"] == "Pieza revisada" and tras_sync["comentario_usuario"] == "admin@test.mx"
     assert sync_devoluciones.procesar_reclamo("principal", "104") is True
     assert not any(path.endswith("/104/detail") for path in optional_paths)
     bad = client.post("/api/devoluciones/principal/101/evidencias", files={"file": ("bad.jpg", b"bad", "image/jpeg")})

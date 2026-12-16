@@ -561,6 +561,10 @@ Convenciones:
 ### 📍 PRÓXIMA SESIÓN: en qué está el proyecto
 
 - **Devoluciones** — 📘 **antes de cualquier cambio leer `docs/devoluciones.md`** (guía interna).
+  ⭐ **2026-12-16 — Devolución COMPLETA:** Revisado + foto JPG/PNG activa + comentario
+  (uno por caso, editable). Se calcula al servir (`estado_completa`), con columna, filtro y
+  Excel; aplica también a No entregado. 🔴 Nada se borra: una foto equivocada se **anula** con
+  motivo (no cuenta ni ocupa cupo) y se puede restaurar. Ver `docs/devoluciones.md` §5f.
   ⭐ **2026-12-16 — Mediación reabierta:** además de quién abrió la mediación, se detecta quién
   la **reabrió** (etapa `recontact`, p. ej. RELUVSA reporta la pieza devuelta) con
   `GET .../actions-history`, sólo para reclamos en `recontact`. "Con mediación" incluye

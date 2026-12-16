@@ -215,7 +215,7 @@ try:
     check(uno["numero_venta"] == "o1" and uno["sku"] == "SKU-1", uno["numero_venta"])
 
     # --- 7. Marcas internas sobreviven al refresco ---------------------------------
-    check(client.patch("/api/devoluciones/principal/envio-1002", json={"revisado": True}).status_code == 200, "patch")
+    check(client.patch("/api/devoluciones/principal/envio-1002", json={"revisado": True, "comentario": "Caja cerrada"}).status_code == 200, "patch")
     png = b"\x89PNG\r\n\x1a\n" + b"0" * 20 + b"IEND\xaeB`\x82"
     check(client.post("/api/devoluciones/principal/envio-1002/evidencias", files={"file": ("e.png", png, "image/png")}).status_code == 200, "evidencia")
     ships["1002"] = {**ships["1002"], "substatus": "returned", "status_history": {**H, "date_returned": "2026-11-25T10:00:00-04:00"}}
@@ -225,6 +225,8 @@ try:
     tras = client.get("/api/devoluciones/principal/envio-1002").json()
     check(tras["revisado"] == 1 and len(tras["evidencias"]) == 1 and tras["estado_logistico"] == "entregado", tras["revisado"])
     check(tras["motivo"] == "Cancelada por el comprador en tránsito", "motivo conservado")
+    check(tras["comentario"] == "Caja cerrada" and tras["completa"] is True,
+          "comentario y estado Completa sobreviven al refresco del envío")
 
     # --- 8. Caminos de error (auditoría api-guardian) -----------------------------
     with get_db() as conn:

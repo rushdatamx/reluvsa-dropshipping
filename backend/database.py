@@ -523,6 +523,9 @@ CREATE TABLE IF NOT EXISTS ml_devoluciones (
     revisado INTEGER NOT NULL DEFAULT 0,
     seguimiento_usuario TEXT,
     seguimiento_fecha TEXT,
+    comentario TEXT,
+    comentario_usuario TEXT,
+    comentario_fecha TEXT,
     PRIMARY KEY (cuenta_ml, claim_id)
 );
 CREATE INDEX IF NOT EXISTS idx_ml_devoluciones_plazo ON ml_devoluciones(fecha_limite);
@@ -557,13 +560,16 @@ CREATE TABLE IF NOT EXISTS ml_devolucion_archivos (
     tamano INTEGER NOT NULL,
     usuario TEXT NOT NULL,
     creado_en TEXT NOT NULL,
+    -- Anulada (2026-12-16): una evidencia subida por error NO se borra; se anula.
+    -- Sigue visible y descargable, pero no cuenta como foto ni ocupa cupo.
+    anulada_en TEXT,
+    anulada_por TEXT,
+    anulada_motivo TEXT,
     FOREIGN KEY (cuenta_ml, claim_id) REFERENCES ml_devoluciones(cuenta_ml, claim_id)
 );
-CREATE TRIGGER IF NOT EXISTS trg_ml_devolucion_max_archivos
-BEFORE INSERT ON ml_devolucion_archivos
-WHEN (SELECT COUNT(*) FROM ml_devolucion_archivos
-      WHERE cuenta_ml=NEW.cuenta_ml AND claim_id=NEW.claim_id) >= 10
-BEGIN SELECT RAISE(ABORT, 'maximo 10 archivos'); END;
+-- Los triggers del cupo de 10 evidencias ACTIVAS los crea
+-- _migrar_comentario_y_anulacion_devoluciones (dependen de anulada_en, que en una BD
+-- vieja no existe cuando corre este executescript).
 
 -- Módulo 2: historial de las plantillas generadas en Publicaciones masivas.
 -- El .xlsx vive en UPLOADS_DIR/publicaciones (volumen). Retención: 30 días
@@ -666,6 +672,7 @@ def init_database():
         _migrar_columna_deposito(cursor)
         _migrar_columna_albaran(cursor)
         _migrar_columnas_mediacion(cursor)
+        _migrar_comentario_y_anulacion_devoluciones(cursor)
         _migrar_columna_logistica_devoluciones(cursor)
         _migrar_columnas_envio_no_entregado(cursor)
         _migrar_columnas_vencimiento_devoluciones(cursor)
@@ -953,6 +960,35 @@ def _migrar_columnas_mediacion(cursor):
                    "mediacion_reabierta_por", "mediacion_fecha_reapertura", "mediacion_motivo_reapertura"):
         if nombre not in cols:
             cursor.execute(f"ALTER TABLE ml_devoluciones ADD COLUMN {nombre} TEXT")
+
+
+def _migrar_comentario_y_anulacion_devoluciones(cursor):
+    """Devoluciones "Completa" (2026-12-16): comentario editable por caso y evidencias
+    ANULABLES (nunca se borran). El cupo de 10 cuenta sólo evidencias activas, también
+    al restaurar una anulada. Idempotente: el trigger se recrea en cada arranque."""
+    cols = {r[1] for r in cursor.execute("PRAGMA table_info(ml_devoluciones)")}
+    for nombre in ("comentario", "comentario_usuario", "comentario_fecha"):
+        if nombre not in cols:
+            cursor.execute(f"ALTER TABLE ml_devoluciones ADD COLUMN {nombre} TEXT")
+    cols = {r[1] for r in cursor.execute("PRAGMA table_info(ml_devolucion_archivos)")}
+    for nombre in ("anulada_en", "anulada_por", "anulada_motivo"):
+        if nombre not in cols:
+            cursor.execute(f"ALTER TABLE ml_devolucion_archivos ADD COLUMN {nombre} TEXT")
+    cursor.executescript("""
+        DROP TRIGGER IF EXISTS trg_ml_devolucion_max_archivos;
+        CREATE TRIGGER trg_ml_devolucion_max_archivos
+        BEFORE INSERT ON ml_devolucion_archivos
+        WHEN NEW.anulada_en IS NULL AND (SELECT COUNT(*) FROM ml_devolucion_archivos
+              WHERE cuenta_ml=NEW.cuenta_ml AND claim_id=NEW.claim_id AND anulada_en IS NULL) >= 10
+        BEGIN SELECT RAISE(ABORT, 'maximo 10 archivos'); END;
+        DROP TRIGGER IF EXISTS trg_ml_devolucion_max_archivos_restaurar;
+        CREATE TRIGGER trg_ml_devolucion_max_archivos_restaurar
+        BEFORE UPDATE OF anulada_en ON ml_devolucion_archivos
+        WHEN OLD.anulada_en IS NOT NULL AND NEW.anulada_en IS NULL
+             AND (SELECT COUNT(*) FROM ml_devolucion_archivos
+                  WHERE cuenta_ml=NEW.cuenta_ml AND claim_id=NEW.claim_id AND anulada_en IS NULL) >= 10
+        BEGIN SELECT RAISE(ABORT, 'maximo 10 archivos'); END;
+    """)
 
 
 def _migrar_columnas_vencimiento_devoluciones(cursor):
