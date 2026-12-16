@@ -3854,3 +3854,20 @@ falla, el concepto queda pendiente y visible.
   lectura en verde; build del frontend OK (`CI=true`). Probado contra un backend local con BD
   temporal (endpoint y ruta del frontend responden); no se revisó en navegador porque la
   extensión de Chrome no estaba conectada.
+
+## 2026-12-16 (d) — Devoluciones: conteo del periodo y filtro Revisión
+
+- **Pedido de Mario:** (1) saber el NÚMERO de casos en mediación, revisados, con incidencia…
+  según el rango de fechas; (2) que el filtro Revisado incluya "completado".
+- **Diagnóstico:** sólo había una línea de texto ("N casos · N sin revisar · …") calculada
+  sobre lo que veía la tabla; con el default «En camino» los números salían chicos y no
+  daban el panorama del periodo.
+- **Decisiones de Mario:** las tarjetas cuentan el periodo (fechas + cuenta), no la tabla;
+  incidencia = incidencia logística; Revisado y Completa se unen en un solo filtro
+  «Revisión» (Sin revisar · Revisado (todos) · Revisado, falta foto o comentario · Completado).
+- **Cambio:** `listar` devuelve `resumen` y acepta `revision` (también el Excel); los
+  parámetros `revisado`/`completa` se conservan por compatibilidad. En la pantalla, bloque
+  «Conteo del periodo» con fechas, cuenta y 6 tarjetas clicables. El selector Devolución
+  física sí afecta a las tarjetas. «Con fotos» sin cambios. Sin red ni sync → sin `api-guardian`.
+- **Pruebas:** `test_devoluciones_conteo.py` 35/35; las demás suites de devoluciones en
+  verde; build del frontend OK (`CI=true`). No revisado en navegador.

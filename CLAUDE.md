@@ -561,6 +561,10 @@ Convenciones:
 ### 📍 PRÓXIMA SESIÓN: en qué está el proyecto
 
 - **Devoluciones** — 📘 **antes de cualquier cambio leer `docs/devoluciones.md`** (guía interna).
+  ⭐ **2026-12-16 — Conteo del periodo + filtro «Revisión»:** tarjetas (Total, En mediación,
+  Revisadas, Sin revisar, Completadas, Incidencia logística) que cuentan **sólo por fechas,
+  cuenta y devolución física**, no por los demás filtros; clic = filtra la tabla. Revisado y
+  Completa quedaron en un solo filtro. Ver `docs/devoluciones.md` §5h.
   ⭐ **2026-12-16 — Subsección «Con fotos»** (`/devoluciones/con-fotos`): entra sola todo caso
   con foto JPG/PNG activa subida desde el 16-dic (sin corte del 7-dic ni defaults logísticos);
   # de mediación, unidades, SKU, incidencia (= motivo), miniaturas, filtros y Excel. Ver

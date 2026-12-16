@@ -7,7 +7,7 @@ import useArrastreTabla from '../components/devoluciones/useArrastreTabla';
 import { Completa, MEDIACION_POR, ResumenPlazo, SinDevolucion, destino, esEnvio, estadoDevolucion, estadosLogisticos, fecha, iniciador, logistica, mostrar, reabridor, tipoCaso } from '../components/devoluciones/formato';
 
 export default function Devoluciones() {
-  const [filtros, setFiltros] = useState({ cuenta: '', almacen: '', mediacion: '', revisado: '', estado_logistico: 'en_camino', devolucion_fisica: 'si', fecha_desde: '', fecha_hasta: '', vencimiento: '', tipo: '', completa: '' });
+  const [filtros, setFiltros] = useState({ cuenta: '', almacen: '', mediacion: '', revision: '', estado_logistico: 'en_camino', devolucion_fisica: 'si', fecha_desde: '', fecha_hasta: '', vencimiento: '', tipo: '' });
   const [ahora, setAhora] = useState(Date.now);
   useEffect(() => {
     const actualizar = () => setAhora(Date.now());
@@ -16,7 +16,7 @@ export default function Devoluciones() {
     document.addEventListener('visibilitychange', actualizar);
     return () => { clearInterval(timer); window.removeEventListener('focus', actualizar); document.removeEventListener('visibilitychange', actualizar); };
   }, []);
-  const [data, setData] = useState({ total: 0, ocultos_sin_devolucion: 0, sin_revisar: 0, completas: 0, sin_mediacion: 0, almacenes: [], items: [] });
+  const [data, setData] = useState({ total: 0, resumen: null, ocultos_sin_devolucion: 0, almacenes: [], items: [] });
   const [detalle, setDetalle] = useState(null);
   const [error, setError] = useState('');
   // campo null = el orden del backend: del más urgente (vencidos) al que le faltan más
@@ -64,6 +64,19 @@ export default function Devoluciones() {
     </select>
   </label>;
   const almacenes = data.almacenes || [];
+  // Tarjetas de conteo: cuentan TODO el periodo (fechas + cuenta + devolución física),
+  // sin los demás filtros. Un clic limpia esos filtros y aplica el de la tarjeta.
+  const BASE_TARJETA = { almacen: '', mediacion: '', revision: '', vencimiento: '', tipo: '', estado_logistico: 'todos' };
+  const resumen = data.resumen || {};
+  const tarjetas = [
+    ['Total', resumen.total, {}, null],
+    ['En mediación', resumen.mediacion, { mediacion: 'true' }, null],
+    ['Revisadas', resumen.revisadas, { revision: 'revisado' }, `${resumen.completas ?? 0} completadas`],
+    ['Sin revisar', resumen.sin_revisar, { revision: 'sin_revisar' }, null],
+    ['Completadas', resumen.completas, { revision: 'completado' }, 'Revisado + foto + comentario'],
+    ['Incidencia logística', resumen.incidencia, { estado_logistico: 'incidencia' }, 'Perdido, dañado o regreso fallido'],
+  ];
+  const tarjetaActiva = (cambios) => Object.entries({ ...BASE_TARJETA, ...cambios }).every(([k, v]) => filtros[k] === v);
   const itemsFiltrados = data.items;
   const itemsOrdenados = useMemo(() => {
     if (!orden.campo) return itemsFiltrados;
@@ -114,24 +127,39 @@ export default function Devoluciones() {
     <PageHeader title="Devoluciones" subtitle="Seguimiento logístico de devoluciones · Casos iniciados desde el 7 de diciembre de 2026" />
     <PestanasDevoluciones />
     {error && <p role="alert" className="mb-4 rounded bg-red-50 text-red-700 p-3">{error}</p>}
+    <section className="mb-5 rounded-lg border bg-white p-4">
+      <div className="flex flex-wrap items-center gap-4 mb-3">
+        <h2 className="text-sm font-semibold text-gray-800">Conteo del periodo</h2>
+        {[['fecha_desde', 'Solicitud desde'], ['fecha_hasta', 'Solicitud hasta']].map(([key, label]) => <label key={key} className="text-sm text-gray-600">{label}
+          <input type="date" className="ml-2 border rounded px-2 py-1" value={filtros[key]} onChange={(e) => setFiltros({ ...filtros, [key]: e.target.value })} />
+        </label>)}
+        {filtro('cuenta', 'Cuenta', [['', 'Todas'], ['principal', 'Principal'], ['secundaria', 'Secundaria']])}
+      </div>
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        {tarjetas.map(([titulo, valor, cambios, nota]) => <button key={titulo} type="button"
+          onClick={() => setFiltros({ ...filtros, ...BASE_TARJETA, ...cambios })}
+          title="Ver estos casos en la tabla"
+          className={`text-left rounded-lg border px-3 py-2 transition hover:border-gray-400 ${tarjetaActiva(cambios) ? 'border-reluvsa-black ring-2 ring-reluvsa-yellow bg-[#FFFBE0]' : 'bg-gray-50'}`}>
+          <span className="block text-xs text-gray-600">{titulo}</span>
+          <span className="block text-2xl font-bold text-gray-900">{valor ?? '—'}</span>
+          {nota && <span className="block text-[11px] text-gray-500">{nota}</span>}
+        </button>)}
+      </div>
+      <p className="mt-2 text-xs text-gray-500">Cuenta los casos con solicitud en el rango de fechas y la cuenta elegidos{filtros.devolucion_fisica === 'si' ? ', sólo devoluciones físicas' : ''}; no depende de los demás filtros. Haz clic en una tarjeta para ver esos casos en la tabla.</p>
+    </section>
     <div className="flex flex-wrap gap-4 mb-4">
       {filtro('estado_logistico', 'Estado logístico', [
         estadosLogisticos[0], ['entregado_al_vendedor', 'Entregado al vendedor'], ...estadosLogisticos.slice(1),
       ])}
       {filtro('devolucion_fisica', 'Devolución física', [['si', 'Sí (devoluciones reales)'], ['no', 'Sin devolución física'], ['todas', 'Todas']])}
       {filtro('tipo', 'Tipo', [['', 'Todos'], ['reclamo', 'Reclamo'], ['no_entregado', 'No entregado']])}
-      {filtro('cuenta', 'Cuenta', [['', 'Todas'], ['principal', 'Principal'], ['secundaria', 'Secundaria']])}
       {filtro('almacen', 'Almacén', [['', 'Todos'], ...almacenes.map((a) => [a, a])])}
       {filtro('mediacion', 'Mediación', [['', 'Todas'], ['true', 'Con mediación'], ['false', 'Sin mediación'], ['cliente', 'Abierta por el cliente'], ['vendedor', 'Abierta o reabierta por RELUVSA/NEREUS'], ['mercado_libre', 'Abierta por Mercado Libre']])}
-      {filtro('revisado', 'Revisado', [['', 'Todos'], ['true', 'Revisado'], ['false', 'Sin revisar']])}
-      {filtro('completa', 'Completa', [['', 'Todas'], ['si', 'Completas'], ['no', 'Incompletas']])}
+      {filtro('revision', 'Revisión', [['', 'Todos'], ['sin_revisar', 'Sin revisar'], ['revisado', 'Revisado (todos)'], ['revisado_incompleto', 'Revisado, falta foto o comentario'], ['completado', 'Completado']])}
       {filtro('vencimiento', 'Vencimiento', [['', 'Todos'], ['24', 'Próximas 24 horas'], ['48', 'Próximas 48 horas'], ['72', 'Próximas 72 horas'], ['vencido', 'Vencidos'], ['sin_fecha', 'Sin fecha informada']])}
-      {[['fecha_desde', 'Solicitud desde'], ['fecha_hasta', 'Solicitud hasta']].map(([key, label]) => <label key={key} className="text-sm text-gray-600">{label}
-        <input type="date" className="ml-2 border rounded px-2 py-1" value={filtros[key]} onChange={(e) => setFiltros({ ...filtros, [key]: e.target.value })} />
-      </label>)}
     </div>
     <p className="text-xs text-gray-500 mb-3">Plazo para responder informado por ML · Horario de Monterrey · Última consulta logística del conjunto: {data.logistica_consultada_en ? fecha(data.logistica_consultada_en) : 'Pendiente de consulta en uno o más casos'}. Refresco cada seis horas; cada caso muestra la fecha de sus datos.</p>
-    <div className="flex flex-wrap items-center gap-4 text-sm mb-4"><strong>{data.total} casos</strong><span>{data.sin_revisar} sin revisar</span><span>{data.completas} completas</span><span>{data.sin_mediacion} sin mediación</span>
+    <div className="flex flex-wrap items-center gap-4 text-sm mb-4"><strong>{data.total} casos en la tabla</strong>
       {data.ocultos_sin_devolucion > 0 && <button type="button" className="text-gray-500 underline hover:text-blue-700" onClick={() => setFiltros({ ...filtros, devolucion_fisica: 'todas' })}>{data.ocultos_sin_devolucion} sin devolución física ocultos · ver</button>}
       <button type="button" onClick={exportar} disabled={exportando || !data.total}
         title="Descarga los casos con los filtros actuales, ordenados por urgencia"

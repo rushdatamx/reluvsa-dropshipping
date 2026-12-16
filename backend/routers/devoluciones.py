@@ -160,6 +160,42 @@ def _coincide_mediacion_por(item, quien):
     return item.get("mediacion_iniciada_por") == quien
 
 
+# Filtro único "Revisión" (pedido de Mario, 2026-12-16), en orden de avance:
+# sin_revisar → revisado_incompleto (falta foto o comentario) → completado.
+# "revisado" = todos los revisados (incluye completados). Convive con los parámetros
+# viejos `revisado` y `completa` (compatibilidad con URLs y pruebas existentes).
+REVISIONES = Literal["sin_revisar", "revisado", "revisado_incompleto", "completado"]
+
+
+def _coincide_revision(item, revision):
+    if revision is None:
+        return True
+    if revision == "sin_revisar":
+        return not item["revisado"]
+    if revision == "revisado":
+        return bool(item["revisado"])
+    if revision == "completado":
+        return bool(item["completa"])
+    return bool(item["revisado"]) and not item["completa"]  # revisado_incompleto
+
+
+def _en_rango(item, fecha_desde, fecha_hasta):
+    return ((fecha_desde is None or (item["creado_ml"] or "")[:10] >= fecha_desde.isoformat())
+            and (fecha_hasta is None or bool(item["creado_ml"]) and item["creado_ml"][:10] <= fecha_hasta.isoformat()))
+
+
+def _resumen(items):
+    """Tarjetas de conteo (2026-12-16): cuántos casos hay en el PERIODO. Universo =
+    corte del 7-dic + rango de fechas + cuenta + devolución física; ignora a propósito
+    los demás filtros de la tabla (si no, el default "En camino" las dejaría en casi 0)."""
+    return {"total": len(items),
+            "mediacion": sum(bool(i["mediacion"]) for i in items),
+            "revisadas": sum(bool(i["revisado"]) for i in items),
+            "sin_revisar": sum(not i["revisado"] for i in items),
+            "completas": sum(bool(i["completa"]) for i in items),
+            "incidencia": sum(i["estado_logistico"] == "incidencia" for i in items)}
+
+
 @router.get("")
 def listar(cuenta: Optional[str] = None, almacen: Optional[str] = None,
            mediacion: Optional[bool] = None, revisado: Optional[bool] = None,
@@ -169,13 +205,17 @@ def listar(cuenta: Optional[str] = None, almacen: Optional[str] = None,
            tipo: Optional[Literal["reclamo", "no_entregado"]] = None,
            devolucion_fisica: Literal["si", "no", "todas"] = "si",
            mediacion_por: Optional[Literal["cliente", "vendedor", "mercado_libre"]] = None,
-           completa: Optional[Literal["si", "no"]] = None):
+           completa: Optional[Literal["si", "no"]] = None,
+           revision: Optional[REVISIONES] = None):
     if fecha_desde and fecha_hasta and fecha_desde > fecha_hasta:
         raise HTTPException(422, "La fecha inicial debe ser anterior a la final")
     with get_db() as conn:
         rows = conn.execute("SELECT cuenta_ml, claim_id FROM ml_devoluciones").fetchall()
         all_items = [i for i in (_caso(conn, r["cuenta_ml"], r["claim_id"]) for r in rows) if _desde_corte(i)]
     almacenes = sorted({a for i in all_items for a in (i["almacen"] or "").split(", ") if a})
+    resumen = _resumen([i for i in all_items if (not cuenta or i["cuenta_ml"] == cuenta)
+                        and _en_rango(i, fecha_desde, fecha_hasta)
+                        and (devolucion_fisica == "todas" or i["devolucion_fisica"] == (devolucion_fisica == "si"))])
     items = all_items
     origen = {"reclamo": "reclamo", "no_entregado": "envio"}.get(tipo)
     items = [i for i in items if (not cuenta or i["cuenta_ml"] == cuenta)
@@ -185,9 +225,9 @@ def listar(cuenta: Optional[str] = None, almacen: Optional[str] = None,
              and (revisado is None or bool(i["revisado"]) == revisado)
              and _coincide_mediacion_por(i, mediacion_por)
              and (completa is None or i["completa"] == (completa == "si"))
+             and _coincide_revision(i, revision)
              and _coincide_estado_logistico(i, estado_logistico)
-             and (fecha_desde is None or (i["creado_ml"] or "")[:10] >= fecha_desde.isoformat())
-             and (fecha_hasta is None or bool(i["creado_ml"]) and i["creado_ml"][:10] <= fecha_hasta.isoformat())]
+             and _en_rango(i, fecha_desde, fecha_hasta)]
     if vencimiento:
         now = datetime.now(timezone.utc)
         def coincide_plazo(item):
@@ -213,7 +253,7 @@ def listar(cuenta: Optional[str] = None, almacen: Optional[str] = None,
     # al final cerrados y No entregado (no tienen plazo).
     ahora = datetime.now(timezone.utc)
     items.sort(key=lambda i: clave_urgencia(i, ahora))
-    return {"total": len(items), "almacenes": almacenes, "ocultos_sin_devolucion": ocultos_sin_devolucion, "sin_revisar": sum(not i["revisado"] for i in items),
+    return {"total": len(items), "resumen": resumen, "almacenes": almacenes, "ocultos_sin_devolucion": ocultos_sin_devolucion, "sin_revisar": sum(not i["revisado"] for i in items),
             "completas": sum(bool(i["completa"]) for i in items),
             "sin_mediacion": sum(not i["mediacion"] for i in items),
             "logistica_consultada_en": min((i["logistica_consultada_en"] for i in items), default=None)
@@ -343,14 +383,15 @@ def exportar_excel(cuenta: Optional[str] = None, almacen: Optional[str] = None,
                    tipo: Optional[Literal["reclamo", "no_entregado"]] = None,
                    devolucion_fisica: Literal["si", "no", "todas"] = "si",
                    mediacion_por: Optional[Literal["cliente", "vendedor", "mercado_libre"]] = None,
-                   completa: Optional[Literal["si", "no"]] = None):
+                   completa: Optional[Literal["si", "no"]] = None,
+                   revision: Optional[REVISIONES] = None):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
     from openpyxl.utils import get_column_letter
     datos = listar(cuenta=cuenta, almacen=almacen, mediacion=mediacion, revisado=revisado,
                    estado_logistico=estado_logistico, fecha_desde=fecha_desde, fecha_hasta=fecha_hasta,
                    vencimiento=vencimiento, tipo=tipo, devolucion_fisica=devolucion_fisica,
-                   mediacion_por=mediacion_por, completa=completa)
+                   mediacion_por=mediacion_por, completa=completa, revision=revision)
     ahora = datetime.now(timezone.utc)
     libro = Workbook()
     hoja = libro.active

@@ -7,7 +7,7 @@
 >   de producción y hallazgos H1–H6.
 > - `docs/albaranes-logistica-devoluciones.md`: contrato de estados logísticos y filtros.
 >
-> Última revisión: 2026-12-16 (**subsección «Con fotos»**, §5g; comentario y estado Completa,
+> Última revisión: 2026-12-16 (**conteo del periodo y filtro Revisión**, §5h; subsección «Con fotos», §5g; comentario y estado Completa,
 > §5f; mediación reabierta por RELUVSA/NEREUS, §5e). Antes:
 > 2026-12-08 (casos "No entregado" sin reclamo, H7; "Sin devolución física" oculta por
 > default, §5b; **Fecha de vencimiento**, §5c).
@@ -285,11 +285,32 @@ unidades, SKU e incidencia, y con filtros.
   anular una foto recarga la lista que lo abrió.
 - Al implementarlo (2026-12-16) prod tenía 1 foto en todo el sistema, subida ese día.
 
+## 5h. Conteo del periodo y filtro Revisión (2026-12-16)
+
+Pedido de Mario: saber el NÚMERO de casos (en mediación, revisados, con incidencia…) según el
+rango de fechas, y que el filtro de revisión incluya "completado".
+
+- **Tarjetas** (`listar` → `resumen`, `_resumen`): Total · En mediación · Revisadas (con
+  "N completadas") · Sin revisar · Completadas · Incidencia logística (`estado_logistico =
+  incidencia`: perdido, dañado o regreso fallido).
+- 🔴 **Universo de las tarjetas = corte del 7-dic + rango de fechas de solicitud + cuenta +
+  devolución física.** Ignora a propósito los demás filtros (estado logístico, tipo, almacén,
+  mediación, revisión, vencimiento): con el default «En camino» saldrían casi en cero. El
+  selector Devolución física sí cuenta (con «Sí», los casos sin devolución física no entran).
+- Clic en una tarjeta = limpia los demás filtros de la tabla, pone Estado logístico en
+  «Todos» y aplica el filtro de la tarjeta; la tarjeta activa se resalta. Fechas y cuenta se
+  movieron junto a las tarjetas (de ellas dependen los números).
+- **Filtro único «Revisión»** (`revision`), en orden de avance: `sin_revisar` · `revisado`
+  (todos, incluye completados) · `revisado_incompleto` (falta foto o comentario) ·
+  `completado` (= Completa, §5f). Sustituye en la pantalla a los selectores Revisado y
+  Completa; los parámetros `revisado` y `completa` siguen aceptándose en la API.
+- «Con fotos» (§5g) no cambió: conserva sus filtros Revisado y Completa.
+
 ## 6. API interna (`/api/devoluciones`, `require_admin` en todo el router)
 
 | Método | Ruta | Uso |
 |---|---|---|
-| GET | `/api/devoluciones` | Lista. Filtros: `cuenta`, `almacen`, `mediacion`, `revisado`, `estado_logistico` (default `en_camino`; también `entregado_al_vendedor`, `todos`, `preparacion`, `entregado`, `incidencia`, `cancelado`, `desconocido`), `fecha_desde`/`fecha_hasta` (de solicitud, inclusivas; en No entregado = fecha de no-entrega), `tipo` (`reclamo`/`no_entregado`), `vencimiento` (`24`/`48`/`72`/`vencido`/`sin_fecha`), `devolucion_fisica` (`si` default / `no` / `todas`, §5b), `mediacion_por` (`cliente`/`mercado_libre` = quién abrió; `vendedor` = RELUVSA/NEREUS abrió **o reabrió**, §5e), `completa` (`si`/`no`, §5f). Devuelve `total`, `completas`, `ocultos_sin_devolucion` (los que pasan los demás filtros pero quedan fuera por `devolucion_fisica=si`), `almacenes`, `sin_revisar`, `sin_mediacion`, `logistica_consultada_en` e `items` |
+| GET | `/api/devoluciones` | Lista. Filtros: `cuenta`, `almacen`, `mediacion`, `revisado`, `estado_logistico` (default `en_camino`; también `entregado_al_vendedor`, `todos`, `preparacion`, `entregado`, `incidencia`, `cancelado`, `desconocido`), `fecha_desde`/`fecha_hasta` (de solicitud, inclusivas; en No entregado = fecha de no-entrega), `tipo` (`reclamo`/`no_entregado`), `vencimiento` (`24`/`48`/`72`/`vencido`/`sin_fecha`), `devolucion_fisica` (`si` default / `no` / `todas`, §5b), `mediacion_por` (`cliente`/`mercado_libre` = quién abrió; `vendedor` = RELUVSA/NEREUS abrió **o reabrió**, §5e), `completa` (`si`/`no`, §5f), `revision` (`sin_revisar`/`revisado`/`revisado_incompleto`/`completado`, §5h). Devuelve `total`, `resumen` (tarjetas del periodo, §5h), `completas`, `ocultos_sin_devolucion` (los que pasan los demás filtros pero quedan fuera por `devolucion_fisica=si`), `almacenes`, `sin_revisar`, `sin_mediacion`, `logistica_consultada_en` e `items` |
 | GET | `/api/devoluciones/export.xlsx` | Excel con los **mismos filtros y el mismo orden** que el listado (reusa `listar`); 24 columnas (incluye "Mediación reabierta por", "Comentario" y "Completa"), sin datos del comprador; fechas en hora de Monterrey. Es `def` (no `async`) |
 | GET | `/api/devoluciones/con-fotos` | Subsección «Con fotos» (§5g). Filtros: `cuenta`, `almacen`, `tipo`, `motivo`, `mediacion`, `mediacion_por`, `revisado`, `completa`, `foto_desde`/`foto_hasta` (fecha de la última foto, Monterrey), `q` (reclamo, envío, venta, pack o SKU). Devuelve `total`, `total_fotos`, `sin_revisar`, `completas`, `almacenes`, `motivos` e `items` |
 | GET | `/api/devoluciones/con-fotos/export.xlsx` | Excel de la subsección (21 columnas), mismos filtros y orden. `def` |
@@ -341,7 +362,10 @@ universo. No los filtres sólo en el React.
 16. **«Con fotos» entra sólo por foto activa JPG/PNG subida desde `FOTOS_DESDE`** (§5g), sin
     el corte del 7-dic ni los defaults logísticos de la lista principal, y sin columna guardada.
     Fijado en `test_devoluciones_con_fotos.py`.
-17. **Cambios de esquema:** migración idempotente en `init_database()`, siguiendo
+17. **Las tarjetas de conteo cuentan el periodo, no la tabla** (§5h): sólo fechas, cuenta,
+    devolución física y el corte del 7-dic; ningún otro filtro las mueve. Fijado en
+    `test_devoluciones_conteo.py`.
+18. **Cambios de esquema:** migración idempotente en `init_database()`, siguiendo
     `_migrar_columna_logistica_devoluciones` y `_migrar_columnas_mediacion`.
 
 ## 8. Pruebas (correr con `backend/.venv/bin/python`)
@@ -355,6 +379,7 @@ universo. No los filtres sólo en el React.
 | `scripts/test_devoluciones_reapertura.py` | Mediación reabierta (§5e): caso real 5630101349, `actions-history` sólo en recontact, errores, filtro `mediacion_por`, Excel RELUVSA/NEREUS, migración |
 | `scripts/test_devoluciones_completa.py` | Completa (§5f): las 3 condiciones, PDF no cuenta, comentario editable, anular/restaurar, cupo de activas, No entregado, filtro, Excel, migración |
 | `scripts/test_devoluciones_con_fotos.py` | «Con fotos» (§5g): entra por foto activa desde el corte, PDF/anulada/anterior no, caso viejo sí, sin defaults logísticos, No entregado, filtros, orden, Excel, lista principal intacta |
+| `scripts/test_devoluciones_conteo.py` | Conteo del periodo y filtro Revisión (§5h): las tarjetas ignoran los demás filtros, dependen de fechas/cuenta/devolución física, tarjeta = filtro, los 4 valores de Revisión, compatibilidad con `revisado`/`completa`, Excel |
 | `scripts/test_logistica_devoluciones.py` | Normalización, privacidad, migración, refresco, filtros logísticos |
 | `scripts/test_ml_client_solo_lectura.py` | Allowlist, refresh, **401 de permiso sin refresh**, log sin secretos |
 | `scripts/test_sync_ml_e2e.py`, `test_sync_automatica.py`, `test_poda_notificaciones.py` | La cola compartida y el cliente |
