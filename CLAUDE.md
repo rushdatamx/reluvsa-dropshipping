@@ -423,6 +423,8 @@ dropshipping-reluvsa/
 │   │   ├── parser_catalogo.py   # ⭐ MÓDULO 2: lee el catálogo + cruza contra la col Q
 │   │   │                        #   de Publicaciones ML (⚠️ los paquetes traen '&')
 │   │   ├── generador_plantilla.py # ⭐ MÓDULO 2: escribe el .xlsx de 37 columnas de ML
+│   │   ├── generador_amazon.py  # ⭐ MÓDULO 2 Amazon: 1 ficha por SKU (título ≤75, viñetas, GTIN)
+│   │   ├── plantilla_amazon.py  # ⭐ MÓDULO 2 Amazon: lee/escribe la plantilla de Seller Central por clave
 │   │   ├── kits_vazlo.py        # ⭐ MÓDULO 2: Kits VAZLO (códigos KVZ permanentes,
 │   │   │                        #   Kits por revisar, carga a kit_componentes)
 │   │   ├── envio_pack.py        # ⭐ ENVIO_CUBRE_VENTA: el envío del carrito cubre a las N
