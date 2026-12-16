@@ -517,6 +517,9 @@ CREATE TABLE IF NOT EXISTS ml_devoluciones (
     mediacion_iniciada_por TEXT,
     mediacion_fecha_apertura TEXT,
     mediacion_historial_consultado_en TEXT,
+    mediacion_reabierta_por TEXT,
+    mediacion_fecha_reapertura TEXT,
+    mediacion_motivo_reapertura TEXT,
     revisado INTEGER NOT NULL DEFAULT 0,
     seguimiento_usuario TEXT,
     seguimiento_fecha TEXT,
@@ -945,7 +948,9 @@ def _migrar_columnas_envio_no_entregado(cursor):
 
 def _migrar_columnas_mediacion(cursor):
     cols = {r[1] for r in cursor.execute("PRAGMA table_info(ml_devoluciones)")}
-    for nombre in ("mediacion_iniciada_por", "mediacion_fecha_apertura", "mediacion_historial_consultado_en"):
+    # Reapertura (etapa recontact, 2026-12-16): quién la reabrió, cuándo y el código de motivo.
+    for nombre in ("mediacion_iniciada_por", "mediacion_fecha_apertura", "mediacion_historial_consultado_en",
+                   "mediacion_reabierta_por", "mediacion_fecha_reapertura", "mediacion_motivo_reapertura"):
         if nombre not in cols:
             cursor.execute(f"ALTER TABLE ml_devoluciones ADD COLUMN {nombre} TEXT")
 

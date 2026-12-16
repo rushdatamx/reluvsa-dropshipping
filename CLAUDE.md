@@ -561,6 +561,12 @@ Convenciones:
 ### 📍 PRÓXIMA SESIÓN: en qué está el proyecto
 
 - **Devoluciones** — 📘 **antes de cualquier cambio leer `docs/devoluciones.md`** (guía interna).
+  ⭐ **2026-12-16 — Mediación reabierta:** además de quién abrió la mediación, se detecta quién
+  la **reabrió** (etapa `recontact`, p. ej. RELUVSA reporta la pieza devuelta) con
+  `GET .../actions-history`, sólo para reclamos en `recontact`. "Con mediación" incluye
+  `recontact`; columna "Reabierta por"; filtro por quién abrió/reabrió; el vendedor se muestra
+  RELUVSA (principal) o NEREUS (secundaria). 🔴 Sin acción de una parte identificable →
+  `no_identificado`, no se deduce. Ver `docs/devoluciones.md` §5e.
   H1 corregido 2026-12-04: `cancel_sale` no pide `/returns` y un 401 de permiso
   (`unauthorized_request_error`) ya no refresca el token (`MLRecursoNoAutorizado`).
   ⭐ **2026-12-08 — casos "No entregado" (H7):** ML no abre reclamo cuando la paquetería no

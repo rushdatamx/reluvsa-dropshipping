@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 from database import get_db
 from services import envios_no_entregados, ml_client
-from services.logistica_devoluciones import normalizar_devolucion
+from services.logistica_devoluciones import hay_mediacion, normalizar_devolucion
 from services.sync_ml import get_config, set_config
 
 CLAIM_RE = re.compile(r"^/?post-purchase/v1/claims/(\d+)(?:/)?$")
@@ -129,16 +129,49 @@ def _fecha_retorno_entregado(cuenta, claim_id, returned):
     return _fecha_utc((historial or {}).get("date_delivered")) if isinstance(historial, dict) else None
 
 
-def _hay_mediacion(claim):
-    """La mediación la determina ML: stage primero, acción disponible como fallback."""
-    stage = claim.get("stage")
-    if stage:
-        return stage.lower() == "dispute"
-    for player in claim.get("players") or []:
-        for action in player.get("available_actions") or []:
-            if (action.get("action") or "").lower() == "send_message_to_mediator":
-                return True
-    return False
+# La regla de mediación vive en logistica_devoluciones (la comparte el router):
+# stage dispute o recontact; la acción send_message_to_mediator como respaldo.
+_hay_mediacion = hay_mediacion
+
+
+def _actor_por_rol(rol, claim):
+    """Rol del reclamo (complainant/respondent/mediator) → actor, cruzado con players."""
+    if rol == "mediator":
+        return "mercado_libre"
+    tipos = {p.get("type") for p in (claim.get("players") or [])
+             if isinstance(p, dict) and rol and p.get("role") == rol}
+    return {"seller": "reluvsa", "buyer": "cliente"}.get(next(iter(tipos)), "no_identificado") if len(tipos) == 1 else "no_identificado"
+
+
+def _reapertura(acciones, claim):
+    """Quién reabrió el reclamo tras cerrarse (etapa recontact), según actions-history.
+
+    Devuelve (actor, fecha_utc, motivo). La primera acción de una PARTE (no del
+    mediador) en la etapa recontact; si no la hay, el return_review_fail (el vendedor
+    reporta la pieza devuelta). Datos insuficientes, roles distintos empatados o fechas
+    inválidas → "no_identificado": no se deduce (caso real 5630101349, 2026-12-16).
+    """
+    if not isinstance(acciones, list) or any(not isinstance(a, dict) for a in acciones):
+        return "no_identificado", None, None
+    def de_una_parte(accion):
+        return accion.get("player_role") not in (None, "", "mediator")
+    candidatas = ([a for a in acciones if a.get("claim_stage") == "recontact" and de_una_parte(a)]
+                  or [a for a in acciones if a.get("action_name") == "return_review_fail" and de_una_parte(a)])
+    if not candidatas:
+        return "no_identificado", None, None
+    fechas = [_fecha_utc(a.get("date_created")) for a in candidatas]
+    if not all(fechas):
+        return "no_identificado", None, None
+    primera = min(fechas)
+    empatadas = [a for a, f in zip(candidatas, fechas) if f == primera]
+    roles = {a.get("player_role") for a in empatadas}
+    if len(roles) != 1:
+        return "no_identificado", primera, None
+    rol = roles.pop()
+    motivo = next((a.get("action_reason_id") for a in empatadas if a.get("action_reason_id")), None) or next(
+        (a.get("action_reason_id") for a in acciones if a.get("action_name") == "return_review_fail"
+         and a.get("player_role") == rol and a.get("action_reason_id")), None)
+    return _actor_por_rol(rol, claim), primera, (str(motivo) if motivo else None)
 
 
 def actualizar_historial(cuenta, claim_id, claim=None):
@@ -170,10 +203,28 @@ def actualizar_historial(cuenta, claim_id, claim=None):
                     actores.add({"seller": "reluvsa", "buyer": "cliente"}.get(next(iter(tipos)), "no_identificado") if len(tipos) == 1 else "no_identificado")
             if len(actores) == 1:
                 actor = actores.pop()
+    # Reapertura (stage recontact): status_history no dice quién la abrió;
+    # actions-history sí. Sólo se pide para esos reclamos (~2%), no para todos.
+    reabierta = fecha_reapertura = motivo_reapertura = None
+    en_recontact = str(claim.get("stage") or "").lower() == "recontact"
+    if en_recontact:
+        try:
+            acciones = ml_client.get_opcional(path + "/actions-history", cuenta_ml=cuenta)
+        except ml_client.MLRecursoNoAutorizado:
+            acciones = None  # permiso negado = sin dato; no se reintenta para siempre
+        # Otro MLError (429, 500, red) se propaga ANTES del UPDATE: se conservan los
+        # datos previos y el aviso queda pendiente para reintento.
+        reabierta, fecha_reapertura, motivo_reapertura = _reapertura(acciones, claim)
     with get_db() as conn:
         conn.execute("""UPDATE ml_devoluciones SET mediacion_iniciada_por=?,
             mediacion_fecha_apertura=?, mediacion_historial_consultado_en=?
             WHERE cuenta_ml=? AND claim_id=?""", (actor, fecha, datetime.now(timezone.utc).isoformat(), cuenta, claim_id))
+        # 🔴 La reapertura sólo se escribe en recontact: si ML saca el reclamo de esa
+        # etapa, se CONSERVA quién lo reabrió (nunca se borra un dato ya obtenido).
+        if en_recontact:
+            conn.execute("""UPDATE ml_devoluciones SET mediacion_reabierta_por=?, mediacion_fecha_reapertura=?,
+                mediacion_motivo_reapertura=? WHERE cuenta_ml=? AND claim_id=?""",
+                (reabierta, fecha_reapertura, motivo_reapertura, cuenta, claim_id))
     return actor
 
 

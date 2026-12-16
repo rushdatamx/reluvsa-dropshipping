@@ -11,6 +11,20 @@ ESTADOS = {
     "not_delivered": "incidencia", "cancelled": "cancelado",
 }
 TIPOS_RETORNO = {"return", "return_from_triage"}
+# Etapas del reclamo en las que interviene Mercado Libre: la mediación (dispute) y la
+# reapertura tras cerrarse (recontact; p. ej. el vendedor reporta la pieza devuelta).
+ETAPAS_MEDIACION = {"dispute", "recontact"}
+
+
+def hay_mediacion(claim):
+    """La mediación la determina ML: stage primero, acción disponible como respaldo."""
+    claim = claim if isinstance(claim, dict) else {}
+    stage = claim.get("stage")
+    if stage:
+        return str(stage).lower() in ETAPAS_MEDIACION
+    return any((a.get("action") or "").lower() == "send_message_to_mediator"
+               for p in claim.get("players") or [] if isinstance(p, dict)
+               for a in p.get("available_actions") or [] if isinstance(a, dict))
 
 
 def _texto(value):

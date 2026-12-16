@@ -16,7 +16,7 @@ from models import UserInfo
 from routers.auth import require_admin
 from services.envios_no_entregados import normalizar_envio_no_entregado, traducir_motivo
 from services.logistica_devoluciones import (calcular_vencimiento, clasificar_devolucion_fisica,
-                                             clave_urgencia, normalizar_devolucion)
+                                             clave_urgencia, hay_mediacion, normalizar_devolucion)
 
 router = APIRouter(prefix="/api/devoluciones", tags=["devoluciones"], dependencies=[Depends(require_admin)])
 EVIDENCE_DIR = UPLOADS_DIR / "devoluciones"
@@ -102,11 +102,8 @@ def _caso(conn, cuenta, claim_id):
         item.update(normalizar_envio_no_entregado(raw_envio))
         item.update(clasificar_devolucion_fisica("envio", None, None, raw_envio, item["estado_logistico"]))
         return item
-    claim = json.loads(item.get("raw_claim") or "{}")
-    stage = claim.get("stage")
-    item["mediacion"] = ((stage.lower() == "dispute") if stage else any(
-        (a.get("action") or "").lower() == "send_message_to_mediator"
-        for p in claim.get("players") or [] for a in p.get("available_actions") or []))
+    # Mediación = etapa dispute o recontact (reapertura); misma regla que el worker.
+    item["mediacion"] = hay_mediacion(json.loads(item.get("raw_claim") or "{}"))
     raw_claim = item.pop("raw_claim", None)
     raw_return = item.pop("raw_return", None)
     item.update(normalizar_devolucion(raw_return))
@@ -121,6 +118,15 @@ def _coincide_estado_logistico(item, estado):
     return estado == "todos" or item["estado_logistico"] == estado
 
 
+def _coincide_mediacion_por(item, quien):
+    """vendedor = RELUVSA/NEREUS la abrió O la reabrió; cliente y ML, quien la abrió."""
+    if quien is None:
+        return True
+    if quien == "vendedor":
+        return "reluvsa" in (item.get("mediacion_iniciada_por"), item.get("mediacion_reabierta_por"))
+    return item.get("mediacion_iniciada_por") == quien
+
+
 @router.get("")
 def listar(cuenta: Optional[str] = None, almacen: Optional[str] = None,
            mediacion: Optional[bool] = None, revisado: Optional[bool] = None,
@@ -128,7 +134,8 @@ def listar(cuenta: Optional[str] = None, almacen: Optional[str] = None,
            fecha_desde: Optional[date] = None, fecha_hasta: Optional[date] = None,
            vencimiento: Optional[Literal["24", "48", "72", "vencido", "sin_fecha"]] = None,
            tipo: Optional[Literal["reclamo", "no_entregado"]] = None,
-           devolucion_fisica: Literal["si", "no", "todas"] = "si"):
+           devolucion_fisica: Literal["si", "no", "todas"] = "si",
+           mediacion_por: Optional[Literal["cliente", "vendedor", "mercado_libre"]] = None):
     if fecha_desde and fecha_hasta and fecha_desde > fecha_hasta:
         raise HTTPException(422, "La fecha inicial debe ser anterior a la final")
     with get_db() as conn:
@@ -142,6 +149,7 @@ def listar(cuenta: Optional[str] = None, almacen: Optional[str] = None,
              and (not almacen or almacen in (i["almacen"] or "").split(", "))
              and (mediacion is None or bool(i["mediacion"]) == mediacion)
              and (revisado is None or bool(i["revisado"]) == revisado)
+             and _coincide_mediacion_por(i, mediacion_por)
              and _coincide_estado_logistico(i, estado_logistico)
              and (fecha_desde is None or (i["creado_ml"] or "")[:10] >= fecha_desde.isoformat())
              and (fecha_hasta is None or bool(i["creado_ml"]) and i["creado_ml"][:10] <= fecha_hasta.isoformat())]
@@ -186,8 +194,16 @@ _ESTADOS_LOG = {"en_camino": "En camino", "preparacion": "Preparación", "entreg
                 "incidencia": "Incidencia", "cancelado": "Cancelado", "desconocido": "Desconocido"}
 _RESPONSABLES = {"reluvsa": "Responde RELUVSA", "comprador": "Turno del comprador",
                  "mediador": "Turno de Mercado Libre", "no_identificado": "Responsable no informado"}
-_INICIADOR = {"reluvsa": "RELUVSA", "cliente": "Cliente", "mercado_libre": "Mercado Libre",
-              "no_identificado": "No identificado"}
+_INICIADOR = {"cliente": "Cliente", "mercado_libre": "Mercado Libre", "no_identificado": "No identificado"}
+# El valor interno "reluvsa" significa "el vendedor de esa cuenta": la principal es
+# RELUVSA y la secundaria NEREUS.
+_VENDEDOR = {"principal": "RELUVSA", "secundaria": "NEREUS"}
+
+
+def _actor_mediacion(item, actor):
+    if actor == "reluvsa":
+        return _VENDEDOR.get(item.get("cuenta_ml"), "Vendedor")
+    return _INICIADOR.get(actor, "No identificado")
 _SUBESTADOS = {"returned": "Devuelto al remitente", "returning_to_sender": "En regreso al remitente",
                "returned_to_hub": "En regreso (en centro de distribución)",
                "returning_to_hub": "En regreso al centro de distribución", "to_be_returned": "Por devolver",
@@ -197,7 +213,8 @@ _SUBESTADOS = {"returned": "Devuelto al remitente", "returning_to_sender": "En r
                "pending_recovery": "Pendiente de recuperar", "delayed": "Demorado"}
 COLUMNAS_EXCEL = ["Tipo", "Cuenta", "Venta", "Reclamo / envío", "SKU", "Almacén", "Fecha de vencimiento",
                   "Plazo", "Quién debe actuar", "Albarán", "Fecha albarán", "Estado logístico",
-                  "Estado del reclamo", "Devolución", "Mediación", "Mediación iniciada por", "Revisión",
+                  "Estado del reclamo", "Devolución", "Mediación", "Mediación iniciada por",
+                  "Mediación reabierta por", "Revisión",
                   "Unidades reclamadas", "Motivo", "Devolución física", "Fecha de solicitud"]
 
 
@@ -259,7 +276,9 @@ def _fila_excel(item, ahora):
         "No aplica" if es_envio else {"opened": "Abierto", "closed": "Cerrado"}.get(item.get("estado_ml"), item.get("estado_ml")),
         devolucion,
         "No aplica" if es_envio else ("Con mediación" if item.get("mediacion") else "Sin mediación"),
-        "No aplica" if es_envio else _INICIADOR.get(item.get("mediacion_iniciada_por"), "No identificado"),
+        "No aplica" if es_envio else _actor_mediacion(item, item.get("mediacion_iniciada_por")),
+        "No aplica" if es_envio else (_actor_mediacion(item, item["mediacion_reabierta_por"])
+                                      if item.get("mediacion_reabierta_por") else None),
         "Revisado" if item.get("revisado") else "Sin revisar",
         item.get("unidades_reclamadas"),
         item.get("motivo"),
@@ -275,13 +294,15 @@ def exportar_excel(cuenta: Optional[str] = None, almacen: Optional[str] = None,
                    fecha_desde: Optional[date] = None, fecha_hasta: Optional[date] = None,
                    vencimiento: Optional[Literal["24", "48", "72", "vencido", "sin_fecha"]] = None,
                    tipo: Optional[Literal["reclamo", "no_entregado"]] = None,
-                   devolucion_fisica: Literal["si", "no", "todas"] = "si"):
+                   devolucion_fisica: Literal["si", "no", "todas"] = "si",
+                   mediacion_por: Optional[Literal["cliente", "vendedor", "mercado_libre"]] = None):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
     from openpyxl.utils import get_column_letter
     datos = listar(cuenta=cuenta, almacen=almacen, mediacion=mediacion, revisado=revisado,
                    estado_logistico=estado_logistico, fecha_desde=fecha_desde, fecha_hasta=fecha_hasta,
-                   vencimiento=vencimiento, tipo=tipo, devolucion_fisica=devolucion_fisica)
+                   vencimiento=vencimiento, tipo=tipo, devolucion_fisica=devolucion_fisica,
+                   mediacion_por=mediacion_por)
     ahora = datetime.now(timezone.utc)
     libro = Workbook()
     hoja = libro.active
@@ -292,10 +313,10 @@ def exportar_excel(cuenta: Optional[str] = None, almacen: Optional[str] = None,
         celda.fill = PatternFill("solid", fgColor="FFED00")
     for item in datos["items"]:
         hoja.append(_fila_excel(item, ahora))
-    for col in ("G", "U"):
+    for col in ("G", "V"):
         for celda in hoja[col][1:]:
             celda.number_format = "dd/mm/yyyy hh:mm"
-    anchos = [13, 11, 20, 16, 18, 18, 18, 22, 24, 14, 14, 30, 16, 20, 15, 20, 12, 10, 34, 40, 18]
+    anchos = [13, 11, 20, 16, 18, 18, 18, 22, 24, 14, 14, 30, 16, 20, 15, 20, 20, 12, 10, 34, 40, 18]
     for i, ancho in enumerate(anchos, start=1):
         hoja.column_dimensions[get_column_letter(i)].width = ancho
     hoja.freeze_panes = "A2"

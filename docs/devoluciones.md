@@ -7,8 +7,9 @@
 >   de producción y hallazgos H1–H6.
 > - `docs/albaranes-logistica-devoluciones.md`: contrato de estados logísticos y filtros.
 >
-> Última revisión: 2026-12-08 (casos "No entregado" sin reclamo, H7; "Sin devolución física"
-> oculta por default, §5b; **Fecha de vencimiento**, §5c).
+> Última revisión: 2026-12-16 (**Mediación reabierta por RELUVSA/NEREUS**, §5e). Antes:
+> 2026-12-08 (casos "No entregado" sin reclamo, H7; "Sin devolución física" oculta por
+> default, §5b; **Fecha de vencimiento**, §5c).
 
 ## 1. Qué es
 
@@ -36,7 +37,7 @@
 | Pantalla | `frontend/src/pages/Devoluciones.jsx` | Tabla, filtros, panel de detalle, evidencias |
 | Cliente HTTP | `frontend/src/services/api.js` | `listarDevoluciones`, `detalleDevolucion`, `actualizarDevolucion`, `subirEvidenciaDevolucion`, `descargarEvidenciaDevolucion` |
 | No entregados | `backend/services/envios_no_entregados.py` | Escáner de ventas canceladas: `GET /shipments/{id}` (+ una vez `/orders/{id}`) → casos `origen='envio'`; `normalizar_envio_no_entregado` |
-| CLI | `backend/scripts/reprocesar_devoluciones.py` | Reprocesa casos guardados (`--cuenta`, `--solo-historial`) |
+| CLI | `backend/scripts/reprocesar_devoluciones.py` | Reprocesa casos guardados (`--cuenta`, `--solo-historial`, `--reaperturas`) |
 
 ## 3. Cómo entra la información (resumen)
 
@@ -104,6 +105,7 @@ GET /shipments/{id} ──► sin date_shipped o delivered ─► caché final (
 | Motivo | `motivo` |
 | Orden | `productos_json` (SKU, título, unidades, store_id) |
 | Historial | `mediacion_iniciada_por` (`reluvsa`/`cliente`/`mercado_libre`/`no_identificado`), `mediacion_fecha_apertura`, `mediacion_historial_consultado_en` |
+| Reapertura (`actions-history`, sólo `stage=recontact`) | `mediacion_reabierta_por` (`reluvsa`/`cliente`/`no_identificado`), `mediacion_fecha_reapertura`, `mediacion_motivo_reapertura` (código de ML, p. ej. `SRF2`; no se muestra) |
 | Vencimiento | `vencimiento_responsable` (`reluvsa`/`comprador`/`mediador`/`no_identificado`), `raw_detail` (allowlist del `/detail`: `due_date, action_responsible, title, problem`), `retorno_entregado_en` (llegada del retorno al vendedor) |
 | Interno | `logistica_consultada_en`, `revisado`, `seguimiento_usuario`, `seguimiento_fecha` |
 | Origen | `origen` (`reclamo` por defecto / `envio`), `shipment_id`, `raw_envio` (allowlist del envío, sin direcciones) |
@@ -121,7 +123,9 @@ Nada de esto se guarda; se recalcula en cada request:
 - **Almacén:** `deposito` de la venta. Si falta, `store_id` → `ml_stores` (principal) o
   `ml_deposito_proveedor` (secundaria). Si tampoco, "No informado por ML".
 - **Albarán:** el de la venta cruzada.
-- **Mediación:** `stage == dispute`, o la acción `send_message_to_mediator` como respaldo.
+- **Mediación:** `stage` en `dispute` **o `recontact`** (reapertura), o la acción
+  `send_message_to_mediator` como respaldo. Regla única: `logistica_devoluciones.hay_mediacion`
+  (la usan el worker y el router).
 - **Estado logístico** y tramos: `normalizar_devolucion(raw_return)`; en casos `origen='envio'`,
   `normalizar_envio_no_entregado(raw_envio)` (más `fechas_envio`), y las ventas se buscan por
   `order_id` **y** por `pack_id = pack_id` (el envío es del carrito completo).
@@ -199,12 +203,42 @@ de solicitud; No entregado = fecha de no-entrega (ambas en `creado_ml`).
 - Las demás suites fijan `INICIO_VISIBLE` en el año 2000 porque sus casos son de oct–nov;
   el corte tiene su propia prueba en `test_devoluciones_vencimiento.py`.
 
+## 5e. Mediación abierta / reabierta por RELUVSA o NEREUS (2026-12-16)
+
+Pedido de Gaby: ver cuándo la mediación la abrimos **nosotros**, no sólo el cliente. Caso
+real: reclamo 5630101349 (venta 2000019572218192). Hay **dos mediaciones distintas**:
+
+1. **Apertura** (`open_dispute`, etapa `dispute`) → `mediacion_iniciada_por`, desde
+   `status_history` (sin cambios desde 2026-11-12).
+2. **Reapertura** (etapa `recontact`): tras cerrarse la mediación, el vendedor revisa la pieza
+   devuelta, la reporta (`return_review_fail`, motivo `SRF2`) y escribe al mediador.
+   `status_history` sólo registra el cierre (por ML); **quién reabrió sólo lo dice
+   `GET /post-purchase/v1/claims/{id}/actions-history`**.
+
+- `actions-history` se pide **sólo si `claim.stage == recontact`** (~2% de los reclamos).
+- `_reapertura` (`sync_devoluciones.py`): primera acción de una **parte** (no del mediador) en
+  `recontact`; si no hay, el `return_review_fail`. Rol → `players` (`seller`→`reluvsa`,
+  `buyer`→`cliente`). Sólo mediador, roles empatados, rol desconocido o fecha inválida →
+  `no_identificado`. **No se deduce.**
+- 404 o permiso negado → `no_identificado`; otro error se propaga antes del UPDATE (se conserva
+  lo previo y el aviso queda pendiente). El upsert de `procesar_reclamo` no toca estas columnas.
+- Las columnas de reapertura **sólo se escriben mientras el reclamo está en `recontact`**: si ML
+  lo saca de esa etapa, se conserva quién lo reabrió (observación de `api-guardian`).
+- **Etiqueta por cuenta:** el valor interno `reluvsa` = el vendedor de la cuenta → **RELUVSA**
+  (principal) / **NEREUS** (secundaria), en tabla, detalle y Excel.
+- Pantalla: columna **"Reabierta por"** y selector **Mediación** con Abierta por el cliente ·
+  Abierta o reabierta por RELUVSA/NEREUS · Abierta por Mercado Libre (`mediacion_por`).
+- Histórico: `scripts/reprocesar_devoluciones.py --reaperturas` (síncrono, ~2 GET por reclamo
+  en `recontact`; seguro por `railway ssh`).
+- Al diagnosticar (2026-12-16): 20 reclamos en `recontact`, ninguno atribuido; sólo 5 casos
+  con apertura del vendedor en toda la historia.
+
 ## 6. API interna (`/api/devoluciones`, `require_admin` en todo el router)
 
 | Método | Ruta | Uso |
 |---|---|---|
-| GET | `/api/devoluciones` | Lista. Filtros: `cuenta`, `almacen`, `mediacion`, `revisado`, `estado_logistico` (default `en_camino`; también `entregado_al_vendedor`, `todos`, `preparacion`, `entregado`, `incidencia`, `cancelado`, `desconocido`), `fecha_desde`/`fecha_hasta` (de solicitud, inclusivas; en No entregado = fecha de no-entrega), `tipo` (`reclamo`/`no_entregado`), `vencimiento` (`24`/`48`/`72`/`vencido`/`sin_fecha`), `devolucion_fisica` (`si` default / `no` / `todas`, §5b). Devuelve `total`, `ocultos_sin_devolucion` (los que pasan los demás filtros pero quedan fuera por `devolucion_fisica=si`), `almacenes`, `sin_revisar`, `sin_mediacion`, `logistica_consultada_en` e `items` |
-| GET | `/api/devoluciones/export.xlsx` | Excel con los **mismos filtros y el mismo orden** que el listado (reusa `listar`); 21 columnas, sin datos del comprador; fechas en hora de Monterrey. Es `def` (no `async`) |
+| GET | `/api/devoluciones` | Lista. Filtros: `cuenta`, `almacen`, `mediacion`, `revisado`, `estado_logistico` (default `en_camino`; también `entregado_al_vendedor`, `todos`, `preparacion`, `entregado`, `incidencia`, `cancelado`, `desconocido`), `fecha_desde`/`fecha_hasta` (de solicitud, inclusivas; en No entregado = fecha de no-entrega), `tipo` (`reclamo`/`no_entregado`), `vencimiento` (`24`/`48`/`72`/`vencido`/`sin_fecha`), `devolucion_fisica` (`si` default / `no` / `todas`, §5b), `mediacion_por` (`cliente`/`mercado_libre` = quién abrió; `vendedor` = RELUVSA/NEREUS abrió **o reabrió**, §5e). Devuelve `total`, `ocultos_sin_devolucion` (los que pasan los demás filtros pero quedan fuera por `devolucion_fisica=si`), `almacenes`, `sin_revisar`, `sin_mediacion`, `logistica_consultada_en` e `items` |
+| GET | `/api/devoluciones/export.xlsx` | Excel con los **mismos filtros y el mismo orden** que el listado (reusa `listar`); 22 columnas (incluye "Mediación reabierta por"), sin datos del comprador; fechas en hora de Monterrey. Es `def` (no `async`) |
 | GET | `/api/devoluciones/{cuenta}/{claim_id}` | Detalle más la lista de evidencias |
 | PATCH | `/api/devoluciones/{cuenta}/{claim_id}` | Sólo `{"revisado": bool}`; cualquier otro campo → 422 |
 | POST | `/api/devoluciones/{cuenta}/{claim_id}/evidencias` | JPG/PNG/PDF validados por firma; máx. 10 MB y 10 por caso (también hay trigger en BD) |
@@ -243,7 +277,10 @@ universo. No los filtres sólo en el React.
 13. **La fecha límite no se descarta por el responsable**, y el plazo de revisión **no se
     inventa**: sin `DIAS_REVISION` calibrado no se muestra. Fijado en
     `test_devoluciones_vencimiento.py`.
-14. **Cambios de esquema:** migración idempotente en `init_database()`, siguiendo
+14. **La reapertura no se deduce** (§5e): `actions-history` sólo para `stage=recontact`;
+    sin acción de una parte identificable → `no_identificado`. El valor interno `reluvsa` se
+    muestra RELUVSA o NEREUS según la cuenta. Fijado en `test_devoluciones_reapertura.py`.
+15. **Cambios de esquema:** migración idempotente en `init_database()`, siguiendo
     `_migrar_columna_logistica_devoluciones` y `_migrar_columnas_mediacion`.
 
 ## 8. Pruebas (correr con `backend/.venv/bin/python`)
@@ -254,6 +291,7 @@ universo. No los filtres sólo en el React.
 | `scripts/test_envios_no_entregados.py` | No entregados: subestados, privacidad, carrito, caché, corte, deduplicación, cola de reclamos, filtros Tipo/Entregado al vendedor, marcas |
 | `scripts/test_devoluciones_sin_retorno.py` | Sin devolución física: clasificador por grupo, "ante la duda se muestra", selector `si`/`no`/`todas`, contador de ocultos, nada se borra |
 | `scripts/test_devoluciones_vencimiento.py` | Fecha de vencimiento: `/detail` en returns v2 y no en v1, responsable, permiso negado, entrega del retorno (un GET, corte), re-encolado de abiertos, orden por urgencia, filtro |
+| `scripts/test_devoluciones_reapertura.py` | Mediación reabierta (§5e): caso real 5630101349, `actions-history` sólo en recontact, errores, filtro `mediacion_por`, Excel RELUVSA/NEREUS, migración |
 | `scripts/test_logistica_devoluciones.py` | Normalización, privacidad, migración, refresco, filtros logísticos |
 | `scripts/test_ml_client_solo_lectura.py` | Allowlist, refresh, **401 de permiso sin refresh**, log sin secretos |
 | `scripts/test_sync_ml_e2e.py`, `test_sync_automatica.py`, `test_poda_notificaciones.py` | La cola compartida y el cliente |

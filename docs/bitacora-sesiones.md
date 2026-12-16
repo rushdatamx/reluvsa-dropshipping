@@ -3784,3 +3784,29 @@ falla, el concepto queda pendiente y visible.
 - **Pruebas:** `test_publicaciones_spr.py` 50/50 (desglose 1999-2000, tramos 4+1 y 2+1, año
   suelto, rango que no cabe con años que sí, 10 pendientes de PTS-1). AG, CAUPLAS, DIFIRSA,
   GONHER, KIMS, masivas, VAZLO, Autozur y Kits VAZLO siguen en verde.
+
+## 2026-12-16 — Devoluciones: mediación reabierta por RELUVSA/NEREUS
+
+- **Pedido de Gaby:** ver cuándo la mediación la abrimos nosotros, no sólo el cliente. La
+  columna "Mediación iniciada por" existía desde el 2026-11-12, pero ningún caso visible
+  (corte del 7-dic) salía como RELUVSA.
+- **Diagnóstico (solo lectura + 3 GET autorizados por Mario sobre el reclamo 5630101349,
+  venta 2000019572218192):** `status_history` decía que la mediación la abrió el
+  `complainant` (cliente) el 08-dic, y eso es correcto. Lo que Gaby llama "la abrimos nosotros"
+  es una **segunda etapa, `recontact`**: el 15-dic RELUVSA (`respondent`) hizo
+  `return_review_fail` (motivo `SRF2`, pieza devuelta con el embalaje dañado) y
+  `send_message_to_mediator`. ML le dio la razón ("Te dimos el dinero del producto que te
+  devolvieron"). `status_history` no registra la apertura de `recontact`, sólo su cierre por ML;
+  **`actions-history` sí trae quién hizo cada acción.** Además, el caso salía "Sin mediación"
+  porque `mediacion` sólo miraba `stage == dispute`.
+- **Cifras de prod:** 20 reclamos en `recontact`, ninguno atribuido; en toda la historia
+  sólo 5 aperturas del vendedor y 0 de Mercado Libre.
+- **Cambio:** "Con mediación" incluye `recontact` (`hay_mediacion`, regla única worker/router);
+  `actions-history` sólo para reclamos en `recontact`; columnas `mediacion_reabierta_por`,
+  `mediacion_fecha_reapertura` y `mediacion_motivo_reapertura`; columna "Reabierta por";
+  selector Mediación con quién abrió/reabrió (`mediacion_por`); RELUVSA/NEREUS según la
+  cuenta; Excel con 22 columnas; `reprocesar_devoluciones.py --reaperturas`.
+- **Decisiones de Mario:** dos columnas (no una combinada) y el código de motivo se guarda sin
+  traducir por ahora.
+- **Pruebas:** `test_devoluciones_reapertura.py` 37/37; las demás suites de devoluciones,
+  solo lectura y sync siguen en verde; build del frontend OK.

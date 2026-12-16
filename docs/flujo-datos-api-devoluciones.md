@@ -54,6 +54,7 @@ Todo es GET por `ml_client`. `get` lanza `MLError` si la respuesta no es 200/206
 | 4 | `/post-purchase/v1/claims/reasons/{reason_id}` | `get_opcional` | `detail`/`name` → `motivo`. |
 | 5 | `/orders/{order_id}` | `get_opcional` | Sólo `order_items[]` → `productos_json` (`seller_sku`/`seller_custom_field`, título, cantidad, `stock.store_id`). **La orden no se guarda cruda.** |
 | 6 | `/post-purchase/v1/claims/{id}/status_history` (y `status-history` si da 404) | `get_opcional` | Último evento `stage=dispute, status=opened` → `mediacion_iniciada_por` (`change_by` cruzado contra `players`) y `mediacion_fecha_apertura`. |
+| 6b | `/post-purchase/v1/claims/{id}/actions-history` (desde 2026-12-16) | `get_opcional` | **Sólo si `claim.stage == recontact`.** Lista de acciones (`action_name`, `player_role`, `claim_stage`, `action_reason_id`, `date_created`). Primera acción de una parte en `recontact` (o `return_review_fail`) → `mediacion_reabierta_por`, `mediacion_fecha_reapertura`, `mediacion_motivo_reapertura`. Ver `docs/devoluciones.md` §5e. |
 
 **Acción y fecha límite** (`_accion_vendedor`, `:30`): sólo para reclamos `opened`. Toma
 la acción obligatoria (o cualquiera) del player `respondent/seller` con el `due_date` más

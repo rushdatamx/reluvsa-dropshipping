@@ -38,7 +38,14 @@ const quienVence = (item) => item.vencimiento_tipo === 'revision' ? 'Revisar pie
 
 const mostrar = (value) => value === null || value === undefined || value === '' ? 'Sin dato' : value;
 
-const iniciador = (item) => esEnvio(item) ? 'No aplica' : ({ reluvsa: 'RELUVSA', cliente: 'Cliente', mercado_libre: 'Mercado Libre', no_identificado: 'No identificado' }[item.mediacion_iniciada_por] || (item.mediacion_historial_consultado_en ? '—' : 'No identificado'));
+// "reluvsa" (valor interno) = el vendedor de esa cuenta: principal RELUVSA, secundaria NEREUS.
+const vendedor = (item) => item.cuenta_ml === 'secundaria' ? 'NEREUS' : 'RELUVSA';
+const actorMediacion = (item, actor) => actor === 'reluvsa' ? vendedor(item) : ({ cliente: 'Cliente', mercado_libre: 'Mercado Libre', no_identificado: 'No identificado' }[actor]);
+const iniciador = (item) => esEnvio(item) ? 'No aplica' : (actorMediacion(item, item.mediacion_iniciada_por) || (item.mediacion_historial_consultado_en ? '—' : 'No identificado'));
+// Reapertura (etapa recontact): p. ej. RELUVSA/NEREUS reporta la pieza devuelta.
+const reabridor = (item) => esEnvio(item) ? 'No aplica' : (actorMediacion(item, item.mediacion_reabierta_por) || '—');
+// El selector "Mediación" combina dos parámetros del backend: mediacion (con/sin) y mediacion_por (quién).
+const MEDIACION_POR = new Set(['cliente', 'vendedor', 'mercado_libre']);
 
 export default function Devoluciones() {
   const [filtros, setFiltros] = useState({ cuenta: '', almacen: '', mediacion: '', revisado: '', estado_logistico: 'en_camino', devolucion_fisica: 'si', fecha_desde: '', fecha_hasta: '', vencimiento: '', tipo: '' });
@@ -87,7 +94,11 @@ export default function Devoluciones() {
     if (arrastre.current?.movido) { e.stopPropagation(); e.preventDefault(); }
   };
 
-  const paramsDeFiltros = useCallback(() => Object.fromEntries(Object.entries(filtros).filter(([, v]) => v !== '')), [filtros]);
+  const paramsDeFiltros = useCallback(() => {
+    const params = Object.fromEntries(Object.entries(filtros).filter(([, v]) => v !== ''));
+    if (MEDIACION_POR.has(params.mediacion)) { params.mediacion_por = params.mediacion; delete params.mediacion; }
+    return params;
+  }, [filtros]);
   const [exportando, setExportando] = useState(false);
   // El Excel usa los MISMOS filtros que la tabla y el orden por urgencia del backend.
   const exportar = async () => {
@@ -160,6 +171,7 @@ export default function Devoluciones() {
     const collator = new Intl.Collator('es-MX', { numeric: true, sensitivity: 'base' });
     const valor = (item, campo) => {
       if (campo === 'mediacion_iniciada_por') return iniciador(item);
+      if (campo === 'mediacion_reabierta_por') return reabridor(item);
       if (campo === 'numero_venta') return item.numero_venta;
       if (campo === 'estado') return item.estado_devolucion || item.estado_ml;
       if (campo === 'origen') return tipoCaso(item);
@@ -207,7 +219,7 @@ export default function Devoluciones() {
       {filtro('tipo', 'Tipo', [['', 'Todos'], ['reclamo', 'Reclamo'], ['no_entregado', 'No entregado']])}
       {filtro('cuenta', 'Cuenta', [['', 'Todas'], ['principal', 'Principal'], ['secundaria', 'Secundaria']])}
       {filtro('almacen', 'Almacén', [['', 'Todos'], ...almacenes.map((a) => [a, a])])}
-      {filtro('mediacion', 'Mediación', [['', 'Todas'], ['true', 'Con mediación'], ['false', 'Sin mediación']])}
+      {filtro('mediacion', 'Mediación', [['', 'Todas'], ['true', 'Con mediación'], ['false', 'Sin mediación'], ['cliente', 'Abierta por el cliente'], ['vendedor', 'Abierta o reabierta por RELUVSA/NEREUS'], ['mercado_libre', 'Abierta por Mercado Libre']])}
       {filtro('revisado', 'Revisado', [['', 'Todos'], ['true', 'Revisado'], ['false', 'Sin revisar']])}
       {filtro('vencimiento', 'Vencimiento', [['', 'Todos'], ['24', 'Próximas 24 horas'], ['48', 'Próximas 48 horas'], ['72', 'Próximas 72 horas'], ['vencido', 'Vencidos'], ['sin_fecha', 'Sin fecha informada']])}
       {[['fecha_desde', 'Solicitud desde'], ['fecha_hasta', 'Solicitud hasta']].map(([key, label]) => <label key={key} className="text-sm text-gray-600">{label}
@@ -226,7 +238,7 @@ export default function Devoluciones() {
     <div ref={tablaRef} onMouseDown={iniciarArrastre} onClickCapture={anularClicTrasArrastre}
       className={`overflow-auto max-h-[75vh] bg-white rounded-lg border select-none ${arrastrando ? 'cursor-grabbing' : 'cursor-grab'}`}>
       <table className="min-w-full text-sm"><thead className="bg-gray-50 text-left"><tr>
-        {encabezado('Tipo', 'origen')}{encabezado('Cuenta', 'cuenta_ml')}{encabezado('Venta', 'numero_venta')}{encabezado('SKU', 'sku')}{encabezado('Fecha de vencimiento', 'vencimiento')}{encabezado('Albarán', 'albaran')}{encabezado('Fecha albarán', 'fecha_albaran')}{encabezado('Estado logístico', 'estado_logistico')}{encabezado('Reclamo', 'estado_ml')}{encabezado('Devolución', 'estado_devolucion')}{encabezado('Mediación', 'mediacion')}{encabezado('Mediación iniciada por', 'mediacion_iniciada_por')}{encabezado('Revisión', 'revisado')}
+        {encabezado('Tipo', 'origen')}{encabezado('Cuenta', 'cuenta_ml')}{encabezado('Venta', 'numero_venta')}{encabezado('SKU', 'sku')}{encabezado('Fecha de vencimiento', 'vencimiento')}{encabezado('Albarán', 'albaran')}{encabezado('Fecha albarán', 'fecha_albaran')}{encabezado('Estado logístico', 'estado_logistico')}{encabezado('Reclamo', 'estado_ml')}{encabezado('Devolución', 'estado_devolucion')}{encabezado('Mediación', 'mediacion')}{encabezado('Mediación iniciada por', 'mediacion_iniciada_por')}{encabezado('Reabierta por', 'mediacion_reabierta_por')}{encabezado('Revisión', 'revisado')}
       </tr></thead><tbody>{itemsOrdenados.map((item) => <tr key={`${item.cuenta_ml}-${item.claim_id}`} className={`border-t hover:bg-gray-50 ${arrastrando ? '' : 'cursor-pointer'}`} onClick={() => abrir(item)}>
         <td className="p-3 whitespace-nowrap"><span className={esEnvio(item) ? 'text-amber-800 font-medium' : ''}>{tipoCaso(item)}</span><SinDevolucion item={item} /></td>
         <td className="p-3">{item.cuenta_ml === 'principal' ? 'Principal' : 'Secundaria'}</td>
@@ -237,7 +249,7 @@ export default function Devoluciones() {
           {(item.envios || []).filter(e => e.estado_logistico === 'entregado').map((e, idx) => <span key={idx} className="block text-xs text-gray-600">Entregado a {destino(e.destino)}</span>)}
           <span className="block text-xs text-gray-500">Consulta: {item.logistica_consultada_en ? fecha(item.logistica_consultada_en) : 'Pendiente'}</span></td>
         <td className="p-3">{esEnvio(item) ? 'No aplica' : mostrar(item.estado_ml)}</td><td className="p-3">{mostrar(estadoDevolucion(item))}</td>
-        <td className="p-3">{esEnvio(item) ? 'No aplica' : item.mediacion ? 'Con mediación' : 'Sin mediación'}</td><td className="p-3">{iniciador(item)}</td><td className="p-3">{item.revisado ? 'Revisado' : 'Sin revisar'}</td>
+        <td className="p-3">{esEnvio(item) ? 'No aplica' : item.mediacion ? 'Con mediación' : 'Sin mediación'}</td><td className="p-3">{iniciador(item)}</td><td className="p-3">{reabridor(item)}</td><td className="p-3">{item.revisado ? 'Revisado' : 'Sin revisar'}</td>
       </tr>)}</tbody></table>
       {!itemsFiltrados.length && <p className="p-6 text-gray-500">No hay devoluciones para estos filtros.</p>}
     </div>
@@ -258,6 +270,7 @@ export default function Devoluciones() {
             <div><dt className="text-gray-500">Devuelto al remitente</dt><dd>{detalle.fechas_envio?.devuelto ? fecha(detalle.fechas_envio.devuelto) : 'Aún no'}</dd></div>
           </> : null}
           <div><dt className="text-gray-500">Mediación iniciada por</dt><dd>{esEnvio(detalle) ? 'No aplica' : `${iniciador(detalle)} · ${fecha(detalle.mediacion_fecha_apertura)}`}</dd></div>
+          <div><dt className="text-gray-500">Mediación reabierta por</dt><dd>{esEnvio(detalle) ? 'No aplica' : detalle.mediacion_reabierta_por ? `${reabridor(detalle)} · ${fecha(detalle.mediacion_fecha_reapertura)}` : 'No se reabrió'}</dd></div>
           <div><dt className="text-gray-500">Acción pendiente</dt><dd>{esEnvio(detalle) ? 'No aplica' : mostrar(detalle.accion_pendiente)}</dd></div>
           <div><dt className="text-gray-500">Fecha de vencimiento</dt><dd>{detalle.vencimiento ? fecha(detalle.vencimiento) : '—'}{resumenPlazo(detalle)}</dd></div>
           <div><dt className="text-gray-500">Unidades reclamadas</dt><dd>{mostrar(detalle.unidades_reclamadas)}</dd></div>
