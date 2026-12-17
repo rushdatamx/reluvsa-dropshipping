@@ -1163,11 +1163,15 @@ def generar_filas(piezas, config: ConfiguracionProveedor,
 
 
 def escribir_xlsx(filas: List[FilaPublicacion], config: ConfiguracionProveedor,
-                  destino, titulos_por_corregir=None, kits_por_revisar=None) -> int:
+                  destino, titulos_por_corregir=None, kits_por_revisar=None,
+                  componentes_kits=None) -> int:
     """Escribe el .xlsx listo para subir a ML.
 
     `kits_por_revisar` (sólo Kits VAZLO): lista de (FilaPublicacion, detalle). Va a la
     hoja "Kits por revisar", NUNCA a Publicaciones (docs/kits-vazlo-portal.md).
+    `componentes_kits` (sólo Kits VAZLO): una fila por pieza (``kits_vazlo.filas_componentes``).
+    Va a la pestaña "Componentes de kits" y a la columna COMPONENTES de "Kits por revisar".
+    🔴 Nunca a Publicaciones: es la plantilla de ML con columnas fijas.
     """
     wb = openpyxl.Workbook()
     ws = wb.active
@@ -1233,15 +1237,42 @@ def escribir_xlsx(filas: List[FilaPublicacion], config: ConfiguracionProveedor,
     if kits_por_revisar is not None:
         revisar = wb.create_sheet("Kits por revisar")
         col_detalle = len(COLUMNAS) + 1
-        for col, nombre in enumerate(COLUMNAS + ["DETALLE A REVISAR"], 1):
+        extra = ["DETALLE A REVISAR"] + (["COMPONENTES"] if componentes_kits is not None else [])
+        for col, nombre in enumerate(COLUMNAS + extra, 1):
             revisar.cell(1, col, nombre).font = encabezado
+        piezas_por_kit = {}
+        for c in componentes_kits or []:
+            texto = (f"{c['cantidad']} × {c['pieza']} ({c['posicion']})" if c["posicion"]
+                     else f"{c['cantidad']} × {c['pieza']}")
+            piezas_por_kit.setdefault(c["kit"], []).append(texto)
         for numero_fila, (fila, detalle) in enumerate(kits_por_revisar, 2):
             _escribir_fila_publicacion(revisar, numero_fila, fila, config, idx, bodega)
             revisar.cell(numero_fila, col_detalle, detalle).alignment = Alignment(wrap_text=True)
+            if componentes_kits is not None:
+                revisar.cell(numero_fila, col_detalle + 1,
+                             "; ".join(piezas_por_kit.get(fila.sku, []))).alignment = Alignment(wrap_text=True)
         revisar.freeze_panes = "A2"
         for col, ancho in (("A", 58), ("M", 60), ("L", 18)):
             revisar.column_dimensions[col].width = ancho
         revisar.column_dimensions[get_column_letter(col_detalle)].width = 70
+        if componentes_kits is not None:
+            revisar.column_dimensions[get_column_letter(col_detalle + 1)].width = 50
+
+    if componentes_kits is not None:
+        # Pedido de Gaby (2026-12-17): identificar las piezas de cada KVZ sin leer la
+        # descripción. Una fila por pieza, con autofiltro para buscar por pieza.
+        hoja = wb.create_sheet("Componentes de kits")
+        campos = (("KIT (KVZ)", "kit", 14), ("NOMBRE DEL KIT", "nombre", 40), ("LÍNEA", "linea", 30),
+                  ("PIEZA (SKU VAZLO)", "pieza", 20), ("CANTIDAD", "cantidad", 11),
+                  ("POSICIÓN", "posicion", 30), ("HOJA", "hoja", 40))
+        for col, (titulo, _, ancho) in enumerate(campos, 1):
+            hoja.cell(1, col, titulo).font = encabezado
+            hoja.column_dimensions[get_column_letter(col)].width = ancho
+        for numero_fila, c in enumerate(componentes_kits, 2):
+            for col, (_, clave, _) in enumerate(campos, 1):
+                hoja.cell(numero_fila, col, c[clave])
+        hoja.freeze_panes = "A2"
+        hoja.auto_filter.ref = f"A1:{get_column_letter(len(campos))}{max(len(componentes_kits) + 1, 1)}"
 
     wb.save(destino)
     return len(filas)

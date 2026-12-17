@@ -528,6 +528,10 @@ export default function Publicaciones() {
                 todas, {analisis.kits.kits_con_algunas.toLocaleString('es-MX')} con algunas y {analisis.kits.kits_sin_foto.toLocaleString('es-MX')} sin foto.
                 Al generar, las piezas de cada kit se cargan al Módulo 1 para que las facturas de VAZLO crucen.
               </p>
+              <p>
+                El archivo trae la pestaña «Componentes de kits» (una fila por pieza de cada kit, con filtros)
+                y «Kits por revisar» suma la columna COMPONENTES.
+              </p>
             </div>
           )}
           {analisis.formato === 'master_spr' && (

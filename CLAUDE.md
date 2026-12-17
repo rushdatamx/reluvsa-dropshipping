@@ -872,7 +872,7 @@ Línea base: 37,131 filas, 5,089 SKU, 30,815 publicaciones, 4,665 por corregir. 
 `services/kits_vazlo.py` es copia fiel del script aprobado (la regla NO se rediseña).
 🔴 **Códigos KVZ permanentes** en `kits_vazlo_codigos` (firma = línea + piezas × cantidad; nunca se
 renumera ni se reutiliza). 🔴 Los kits "¿Revisar?" van a la hoja **Kits por revisar**, nunca a
-Publicaciones. Precio/stock vacíos. Al **generar** se cargan las piezas a `kit_componentes`
+Publicaciones. Precio/stock vacíos. El libro trae además la pestaña **Componentes de kits** (una fila por pieza, con autofiltro) y «Kits por revisar» suma la columna COMPONENTES; Publicaciones no cambia (2026-12-17). Al **generar** se cargan las piezas a `kit_componentes`
 (proveedor VAZLO, código con `-MX` como factura VAZLO); si falla, la descarga falla.
 🔴 El matcher cruza VAZLO **exacto** (sólo tolera `-MX`; `1012` ≠ `1012R`). Contrato en
 `docs/kits-vazlo-portal.md`; regresión `test_kits_vazlo_portal.py`.

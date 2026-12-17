@@ -309,7 +309,15 @@ def _generar_kits_vazlo(ruta_cat, ruta_pub, imagenes_vazlo, lineas, descripcion_
         raise HTTPException(status_code=400, detail="No quedaron kits por publicar con esos filtros.")
     config = ConfiguracionProveedor(codigo_bodega="VAZLO", descripcion_base=descripcion_base,
                                     marca=kits_vazlo.MARCA_KITS, categoria_ml=categoria_ml)
-    return filas, res.titulos_por_corregir, res.por_revisar, resumen_fotos, config
+    # Pestaña «Componentes de kits»: sólo los kits que quedaron en alguna hoja del archivo.
+    ubicaciones = {}
+    for hoja, skus in (("Publicaciones", (f.sku for f in filas)),
+                       ("Títulos por corregir", (t["sku"] for t in res.titulos_por_corregir)),
+                       ("Kits por revisar", (f.sku for f, _ in res.por_revisar))):
+        for sku in skus:
+            ubicaciones.setdefault(sku, set()).add(hoja)
+    componentes = kits_vazlo.filas_componentes(kits, codigos, ubicaciones)
+    return filas, res.titulos_por_corregir, res.por_revisar, resumen_fotos, config, componentes
 
 
 # --- Amazon (docs/amazon-publicaciones-masivas.md) ----------------------------
@@ -782,8 +790,9 @@ def generar(
                                    descripcion_base, marca, nodo_amazon, tiempo_tramitacion, iva,
                                    utilidad, comision_ml, envio, tipo_cambio_usd, lineas, sistemas, user)
         kits_por_revisar = None
+        componentes_kits = None
         if _es_kits_vazlo(perfil, tipo_vazlo):
-            filas, titulos_por_corregir, kits_por_revisar, resumen_fotos, config = _generar_kits_vazlo(
+            filas, titulos_por_corregir, kits_por_revisar, resumen_fotos, config, componentes_kits = _generar_kits_vazlo(
                 ruta_cat, ruta_pub if solo_faltantes else None, imagenes_vazlo, lineas, descripcion_base,
                 categoria_ml)
         else:
@@ -910,7 +919,7 @@ def generar(
         fd, destino = tempfile.mkstemp(suffix=".xlsx", dir=TMP_DIR)
         Path(destino).unlink(missing_ok=True)
         escribir_xlsx(filas, config, destino, titulos_por_corregir=titulos_por_corregir,
-                      kits_por_revisar=kits_por_revisar)
+                      kits_por_revisar=kits_por_revisar, componentes_kits=componentes_kits)
         sufijo = "_kits" if kits_por_revisar is not None else ""
         nombre_archivo = f"publicaciones_{codigo_bodega.lower()}{sufijo}_{len(filas)}.xlsx"
 

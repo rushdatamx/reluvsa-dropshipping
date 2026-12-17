@@ -3895,3 +3895,24 @@ falla, el concepto queda pendiente y visible.
   masivas, spr, vazlo, gonher, kims, difrisa, historial, kits, autozur). Build del frontend OK.
   E2E por endpoints con GONHER real + plantilla real: 859 fichas, 833 UPC, historial registrado.
   No revisado en navegador. Siguiente: piloto de ≤ 15 fichas con Gaby.
+
+## 2026-12-17 — Kits VAZLO: pestaña «Componentes de kits»
+
+- **Pedido de Gaby:** ver el SKU del kit y sus componentes en una columna o pestaña, porque
+  hoy sólo aparecen en la descripción.
+- **Diagnóstico:** el Excel aprobado del script sí traía «PRODUCTOS QUE COMPONEN EL KIT» y
+  «COMPONENTES (MÓDULO 1)»; se perdieron al pasar al escritor común de plantillas. El dato ya
+  estaba en memoria al generar.
+- **Decisión de Mario:** una fila por pieza en una pestaña nueva, más una columna en «Kits por
+  revisar». 🔴 Publicaciones no se toca (plantilla de ML con columnas fijas).
+- **Cambio:** `kits_vazlo.piezas_en_orden` (fuente única para la descripción, la pestaña y la
+  columna) y `filas_componentes`; `_generar_kits_vazlo` arma las hojas donde quedó cada kit;
+  `escribir_xlsx(componentes_kits=...)` escribe «Componentes de kits» (KIT, NOMBRE, LÍNEA,
+  PIEZA, CANTIDAD, POSICIÓN, HOJA, con autofiltro) y la columna COMPONENTES. Nota en la UI.
+- **Pruebas:** `test_kits_vazlo_portal.py` todo OK (16 checks nuevos, igualdad con el script
+  intacta); `test_publicaciones_vazlo.py` 62/62; `test_publicaciones_masivas.py` 92/92. Master
+  unificado real: 29,701 filas de componentes / 12,063 kits; todas las líneas en 18 s, pico
+  ~414 MB (antes ~385). No revisado en navegador.
+- **Hallazgo de paso (producción, sólo lectura):** la tabla `kits_vazlo_codigos` ya tiene
+  1,519 códigos del 16-dic, generados con un master que sólo traía amortiguadores: sus números
+  no coinciden con el Excel aprobado. Sin ventas KVZ todavía; decisión pendiente con Mario.

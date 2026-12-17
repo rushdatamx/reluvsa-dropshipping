@@ -64,6 +64,15 @@ No toca la API de Mercado Libre.
   kit trae **las dos opciones**. **Nunca van a Publicaciones**, porque el cliente recibiría
   piezas de más. Van a **Kits por revisar**, con las 39 columnas más `DETALLE A REVISAR`, para
   que Gaby decida.
+- **Componentes de kits** (pedido de Gaby, 2026-12-17): pestaña al final del libro con **una
+  fila por pieza** de cada kit que quedó en el archivo: `KIT (KVZ)`, `NOMBRE DEL KIT`, `LÍNEA`,
+  `PIEZA (SKU VAZLO)`, `CANTIDAD` (número), `POSICIÓN` y `HOJA` (Publicaciones / Títulos por
+  corregir / Kits por revisar). Tiene autofiltro: filtrar una pieza muestra todos los kits que
+  la traen. Respeta el filtro por línea y «solo faltantes». «Kits por revisar» suma la columna
+  **COMPONENTES** (`2 × 40-057 (DEL.); 2 × 40-382 (DEL.)`) después de `DETALLE A REVISAR`.
+  `kits_vazlo.piezas_en_orden` es la fuente única de esto y de «Incluye:», así que nunca
+  difieren. 🔴 **Publicaciones no lleva columnas extra**: es la plantilla de ML con columnas
+  fijas; las pestañas extra no se suben.
 - Filtro por **línea** (`lineas`) y cruce contra el reporte de Publicaciones ML
   (`cruzar_variantes`, por SKU + título), igual que los demás masters.
 

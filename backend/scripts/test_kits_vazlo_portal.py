@@ -24,7 +24,7 @@ import openpyxl  # noqa: E402
 
 from database import get_db, init_database  # noqa: E402
 from services import kits_vazlo as kv  # noqa: E402
-from services.generador_plantilla import ConfiguracionProveedor, escribir_xlsx  # noqa: E402
+from services.generador_plantilla import COLUMNAS, ConfiguracionProveedor, escribir_xlsx  # noqa: E402
 from services.matcher import _match_por_kit  # noqa: E402
 
 fallos = []
@@ -137,15 +137,67 @@ check("2 × 60-086" in next(f.descripcion for f in res.filas if f.sku == c1[sen[
 solo = kv.filas_publicacion(kits, aplica, c1, lineas=["RÓTULA"])
 check({f.linea for f in solo.filas} == {"RÓTULA"}, "filtro por línea")
 
+
+
+def _ubicaciones(r):
+    u = {}
+    for hoja, skus in (("Publicaciones", (f.sku for f in r.filas)),
+                       ("Títulos por corregir", (t["sku"] for t in r.titulos_por_corregir)),
+                       ("Kits por revisar", (f.sku for f, _ in r.por_revisar))):
+        for sku in skus:
+            u.setdefault(sku, set()).add(hoja)
+    return u
+
+
+comp = kv.filas_componentes(kits, c1, _ubicaciones(res))
+cav_c = [c for c in comp if c["kit"] == c1[cav[0]]]
+check([(c["pieza"], c["cantidad"]) for c in cav_c] == [("8476H", 1), ("8607", 1)]
+      and {c["posicion"] for c in cav_c} == {"DER.", "TRAS."}
+      and all("Publicaciones" in c["hoja"] for c in cav_c),
+      "Componentes: el Cavalier sale con 2 filas (8476H DER. + 8607 TRAS.) en Publicaciones")
+sen_c = [c for c in comp if c["kit"] == c1[sen[0]]]
+check(len(sen_c) == 1 and sen_c[0]["pieza"] == "60-086" and sen_c[0]["cantidad"] == 2
+      and sen_c[0]["nombre"].startswith("PAR"), "Componentes: el par del Sentra es UNA fila con cantidad 2")
+jet_c = [c for c in comp if c["kit"] == c1[jet[0]]]
+check({c["pieza"] for c in jet_c} == {"40-057", "40-382"} and all(c["hoja"] == "Kits por revisar" for c in jet_c),
+      "Componentes: el kit ¿REVISAR? trae sus piezas con hoja «Kits por revisar»")
+check(len(comp) == sum(len(kits[k][0]) for k in kits if c1[k] in _ubicaciones(res)),
+      "Componentes: una fila por pieza de cada kit del archivo")
+solo_c = kv.filas_componentes(kits, c1, _ubicaciones(solo))
+check(solo_c and {c["linea"] for c in solo_c} == {"RÓTULA"}, "Componentes: respeta el filtro por línea")
+check(all(f"{c['cantidad']} × {c['pieza']}" in next(
+    f.descripcion for f in res.filas + [x for x, _ in res.por_revisar] if f.sku == c["kit"])
+    for c in comp if any(f.sku == c["kit"] for f in res.filas + [x for x, _ in res.por_revisar])),
+      "Componentes: cada pieza coincide con «Incluye:» de la descripción")
+
 destino = os.path.join(_TMP, "plantilla.xlsx")
 escribir_xlsx(res.filas, ConfiguracionProveedor(codigo_bodega="VAZLO", marca="VAZLO"), destino,
-              titulos_por_corregir=res.titulos_por_corregir, kits_por_revisar=res.por_revisar)
+              titulos_por_corregir=res.titulos_por_corregir, kits_por_revisar=res.por_revisar,
+              componentes_kits=comp)
 wb = openpyxl.load_workbook(destino)
-check(wb.sheetnames == ["Publicaciones", "Títulos por corregir", "Kits por revisar"],
+check(wb.sheetnames == ["Publicaciones", "Títulos por corregir", "Kits por revisar", "Componentes de kits"],
       f"hojas del libro: {wb.sheetnames}")
 ws = wb["Kits por revisar"]
-check(ws.cell(1, ws.max_column).value == "DETALLE A REVISAR" and "40-057" in (ws.cell(2, ws.max_column).value or ""),
+hdr_rev = [c.value for c in ws[1]]
+check(hdr_rev[-2:] == ["DETALLE A REVISAR", "COMPONENTES"]
+      and "40-057" in (ws.cell(2, hdr_rev.index("DETALLE A REVISAR") + 1).value or ""),
       "Kits por revisar trae el DETALLE de las opciones")
+txt = ws.cell(2, len(hdr_rev)).value or ""
+check(txt == "2 × 40-057 (DEL.); 2 × 40-382 (DEL.)", f"Kits por revisar trae la columna COMPONENTES: {txt}")
+wc = wb["Componentes de kits"]
+check([c.value for c in wc[1]] == ["KIT (KVZ)", "NOMBRE DEL KIT", "LÍNEA", "PIEZA (SKU VAZLO)",
+                                   "CANTIDAD", "POSICIÓN", "HOJA"], "Componentes de kits: encabezados")
+check(wc.max_row == len(comp) + 1 and all(isinstance(r[4].value, int) for r in wc.iter_rows(min_row=2)),
+      "Componentes de kits: una fila por pieza y CANTIDAD numérica")
+check(bool(wc.auto_filter.ref) and wc.freeze_panes == "A2", "Componentes de kits: autofiltro y encabezado fijo")
+pub_hdr = [c.value for c in wb["Publicaciones"][1]]
+check("COMPONENTES" not in pub_hdr and len(pub_hdr) == len(COLUMNAS),
+      "Publicaciones NO cambia (mismas columnas de la plantilla ML)")
+otro = os.path.join(_TMP, "sin_componentes.xlsx")
+escribir_xlsx(res.filas, ConfiguracionProveedor(codigo_bodega="VAZLO", marca="VAZLO"), otro,
+              titulos_por_corregir=res.titulos_por_corregir)
+check("Componentes de kits" not in openpyxl.load_workbook(otro, read_only=True).sheetnames,
+      "sin componentes_kits (otros proveedores) no hay pestaña nueva")
 pub = wb["Publicaciones"]
 hdr = [c.value for c in pub[1]]
 fila2 = [c.value for c in pub[2]]
@@ -172,7 +224,9 @@ with database.get_db() as conn:
 check(r["formato"] == "kits_vazlo" and r["kits"]["total"] == len(kits) and r["kits"]["por_revisar"] == 1,
       f"análisis: {r['kits']['total']} kits, {r['kits']['por_revisar']} por revisar")
 check(n_cod == 0 and n_kc == 0, "analizar NO escribe en la BD")
-filas_g, corr, rev, _, cfg = rp._generar_kits_vazlo(Path(M), None, None, "", "", "")
+filas_g, corr, rev, _, cfg, comp_g = rp._generar_kits_vazlo(Path(M), None, None, "", "", "")
+check(len(comp_g) == sum(len(c) for c, _ in kits.values()) and comp_g[0]["kit"].startswith("KVZ-"),
+      "generar devuelve una fila de componentes por pieza de cada kit del archivo")
 with database.get_db() as conn:
     n_cod = conn.execute("SELECT COUNT(*) FROM kits_vazlo_codigos").fetchone()[0]
     vazlo = conn.execute("SELECT id FROM proveedores WHERE codigo_bodega='VAZLO'").fetchone()[0]

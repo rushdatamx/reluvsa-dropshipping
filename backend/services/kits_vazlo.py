@@ -366,11 +366,50 @@ def titulo_kit(linea, comps, marca, modelo, motor, anios, version, permitir_exce
     return ultimo if permitir_exceso else None
 
 
+def piezas_en_orden(comps):
+    """[(sku, cantidad, 'DEL. IZQ. / DEL. DER.')] en el orden del kit (por posición).
+
+    Fuente única de «Incluye:» en la descripción, de la pestaña «Componentes de kits» y de
+    la columna COMPONENTES de «Kits por revisar»: las tres deben decir lo mismo.
+    """
+    return [(s, c, " / ".join(dict.fromkeys(p for p in ps if p)))
+            for s, (c, ps) in sorted(comps.items(), key=lambda kv: kv[1][1])]
+
+
+def texto_pieza(sku, cantidad, posicion) -> str:
+    return f"{cantidad} × {sku} ({posicion})" if posicion else f"{cantidad} × {sku}"
+
+
+HOJAS_KITS = ("Publicaciones", "Títulos por corregir", "Kits por revisar")
+
+
+def filas_componentes(kits, codigos, ubicaciones) -> List[dict]:
+    """Una fila por pieza de cada kit que quedó en el archivo (pestaña «Componentes de
+    kits», pedido de Gaby 2026-12-17).
+
+    ``ubicaciones`` = {codigo KVZ: {hojas}}; un kit que no quedó en ninguna hoja (filtro por
+    línea o «solo faltantes») no aparece. Ordenadas por KVZ y por el orden de las piezas.
+    """
+    por_codigo = {codigos[k]: k for k in kits if k in codigos}
+    out = []
+    for codigo in sorted(ubicaciones):
+        key = por_codigo.get(codigo)
+        if key is None:
+            continue
+        linea = key[0]
+        comps = kits[key][0]
+        hoja = " / ".join(h for h in HOJAS_KITS if h in ubicaciones[codigo])
+        for sku, cantidad, posicion in piezas_en_orden(comps):
+            out.append({"kit": codigo, "nombre": nombre_kit(linea, comps), "linea": linea,
+                        "pieza": sku, "cantidad": int(cantidad), "posicion": posicion,
+                        "hoja": hoja})
+    return out
+
+
 def describir_kit(linea, comps, autos, descripcion_base=""):
     cabeza = [nombre_kit(linea, comps), "", f"Marca: {MARCA_KITS}", "", "Incluye:"]
-    for s, (c, ps) in sorted(comps.items(), key=lambda kv: kv[1][1]):
-        cabeza.append(f"{c} × {s} ({' / '.join(dict.fromkeys(p for p in ps if p))})"
-                      if any(ps) else f"{c} × {s}")
+    for s, c, posicion in piezas_en_orden(comps):
+        cabeza.append(texto_pieza(s, c, posicion))
     pie = ["", descripcion_base.strip()] if descripcion_base else []
 
     def armar(lista, faltan):
