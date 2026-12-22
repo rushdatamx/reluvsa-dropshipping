@@ -563,6 +563,10 @@ Convenciones:
 ### 📍 PRÓXIMA SESIÓN: en qué está el proyecto
 
 - **Devoluciones** — 📘 **antes de cualquier cambio leer `docs/devoluciones.md`** (guía interna).
+  ⭐ **2026-12-22 — Fecha de revisión:** filtro «Revisado desde/hasta» + botón Hoy (día en hora
+  de Monterrey del último cambio de Revisado, exige Revisado ✓), tarjeta «Revisadas hoy» y
+  columnas «Fecha de revisión» / «Revisado por» en el Excel (26). Pedido de Gaby para exportar
+  sólo lo revisado en el día. Ver `docs/devoluciones.md` §5i.
   ⭐ **2026-12-16 — Conteo del periodo + filtro «Revisión»:** tarjetas (Total, En mediación,
   Revisadas, Sin revisar, Completadas, Incidencia logística) que cuentan **sólo por fechas,
   cuenta y devolución física**, no por los demás filtros; clic = filtra la tabla. Revisado y

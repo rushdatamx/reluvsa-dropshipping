@@ -6,8 +6,11 @@ import PestanasDevoluciones from '../components/devoluciones/PestanasDevolucione
 import useArrastreTabla from '../components/devoluciones/useArrastreTabla';
 import { Completa, MEDIACION_POR, ResumenPlazo, SinDevolucion, destino, esEnvio, estadoDevolucion, estadosLogisticos, fecha, iniciador, logistica, mostrar, reabridor, tipoCaso } from '../components/devoluciones/formato';
 
+const hoyMonterrey = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Monterrey' }).format(new Date());
+const fechaCorta = (iso) => { const [a, m, d] = iso.split('-'); return `${d}/${m}/${a}`; };
+
 export default function Devoluciones() {
-  const [filtros, setFiltros] = useState({ cuenta: '', almacen: '', mediacion: '', revision: '', estado_logistico: 'en_camino', devolucion_fisica: 'si', fecha_desde: '', fecha_hasta: '', vencimiento: '', tipo: '' });
+  const [filtros, setFiltros] = useState({ cuenta: '', almacen: '', mediacion: '', revision: '', estado_logistico: 'en_camino', devolucion_fisica: 'si', fecha_desde: '', fecha_hasta: '', vencimiento: '', tipo: '', revisado_desde: '', revisado_hasta: '' });
   const [ahora, setAhora] = useState(Date.now);
   useEffect(() => {
     const actualizar = () => setAhora(Date.now());
@@ -66,8 +69,25 @@ export default function Devoluciones() {
   const almacenes = data.almacenes || [];
   // Tarjetas de conteo: cuentan TODO el periodo (fechas + cuenta + devolución física),
   // sin los demás filtros. Un clic limpia esos filtros y aplica el de la tarjeta.
-  const BASE_TARJETA = { almacen: '', mediacion: '', revision: '', vencimiento: '', tipo: '', estado_logistico: 'todos' };
+  const BASE_TARJETA = { almacen: '', mediacion: '', revision: '', vencimiento: '', tipo: '', estado_logistico: 'todos', revisado_desde: '', revisado_hasta: '' };
   const resumen = data.resumen || {};
+  // Fecha de revisión (2026-12-22): el día en que se marcó Revisado en el portal, en hora
+  // de Monterrey. Con fecha de revisión, el estado logístico pasa a «Todos»: lo revisado
+  // casi siempre ya llegó y el default «En camino» lo escondería.
+  const hoy = hoyMonterrey();
+  const rangoRevision = filtros.revisado_desde || filtros.revisado_hasta
+    ? { revisado_desde: filtros.revisado_desde, revisado_hasta: filtros.revisado_hasta }
+    : { revisado_desde: hoy, revisado_hasta: hoy };
+  const cambiarRevision = (cambios) => setFiltros((actual) => {
+    const siguiente = { ...actual, ...cambios };
+    if (siguiente.revisado_desde || siguiente.revisado_hasta) siguiente.estado_logistico = 'todos';
+    return siguiente;
+  });
+  const rd = resumen.revisadas_rango_desde;
+  const rh = resumen.revisadas_rango_hasta;
+  const tituloRevisadasRango = rd && rd === rh
+    ? (rd === hoy ? 'Revisadas hoy' : `Revisadas el ${fechaCorta(rd)}`)
+    : `Revisadas ${rd ? `del ${fechaCorta(rd)}` : 'hasta'} ${rh ? `${rd ? 'al' : ''} ${fechaCorta(rh)}` : 'en adelante'}`;
   const tarjetas = [
     ['Total', resumen.total, {}, null],
     ['En mediación', resumen.mediacion, { mediacion: 'true' }, null],
@@ -75,6 +95,7 @@ export default function Devoluciones() {
     ['Sin revisar', resumen.sin_revisar, { revision: 'sin_revisar' }, null],
     ['Completadas', resumen.completas, { revision: 'completado' }, 'Revisado + foto + comentario'],
     ['Incidencia logística', resumen.incidencia, { estado_logistico: 'incidencia' }, 'Perdido, dañado o regreso fallido'],
+    [tituloRevisadasRango, resumen.revisadas_rango, rangoRevision, 'Por fecha en que se marcó Revisado'],
   ];
   const tarjetaActiva = (cambios) => Object.entries({ ...BASE_TARJETA, ...cambios }).every(([k, v]) => filtros[k] === v);
   const itemsFiltrados = data.items;
@@ -135,7 +156,7 @@ export default function Devoluciones() {
         </label>)}
         {filtro('cuenta', 'Cuenta', [['', 'Todas'], ['principal', 'Principal'], ['secundaria', 'Secundaria']])}
       </div>
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
         {tarjetas.map(([titulo, valor, cambios, nota]) => <button key={titulo} type="button"
           onClick={() => setFiltros({ ...filtros, ...BASE_TARJETA, ...cambios })}
           title="Ver estos casos en la tabla"
@@ -157,12 +178,23 @@ export default function Devoluciones() {
       {filtro('mediacion', 'Mediación', [['', 'Todas'], ['true', 'Con mediación'], ['false', 'Sin mediación'], ['cliente', 'Abierta por el cliente'], ['vendedor', 'Abierta o reabierta por RELUVSA/NEREUS'], ['mercado_libre', 'Abierta por Mercado Libre']])}
       {filtro('revision', 'Revisión', [['', 'Todos'], ['sin_revisar', 'Sin revisar'], ['revisado', 'Revisado (todos)'], ['revisado_incompleto', 'Revisado, falta foto o comentario'], ['completado', 'Completado']])}
       {filtro('vencimiento', 'Vencimiento', [['', 'Todos'], ['24', 'Próximas 24 horas'], ['48', 'Próximas 48 horas'], ['72', 'Próximas 72 horas'], ['vencido', 'Vencidos'], ['sin_fecha', 'Sin fecha informada']])}
+      <div className="flex flex-wrap items-center gap-2 text-sm text-gray-600">
+        {[['revisado_desde', 'Revisado desde'], ['revisado_hasta', 'Revisado hasta']].map(([key, label]) => <label key={key}>{label}
+          <input type="date" className="ml-2 border rounded px-2 py-1" value={filtros[key]} onChange={(e) => cambiarRevision({ [key]: e.target.value })} />
+        </label>)}
+        <button type="button" title="Sólo los casos marcados como Revisado hoy (hora de Monterrey)"
+          onClick={() => cambiarRevision({ revisado_desde: hoy, revisado_hasta: hoy })}
+          className="rounded border border-gray-300 bg-white px-2 py-1 font-medium text-gray-800 hover:bg-gray-50">Hoy</button>
+        {(filtros.revisado_desde || filtros.revisado_hasta) && <button type="button" title="Quitar el filtro de fecha de revisión" aria-label="Quitar el filtro de fecha de revisión"
+          onClick={() => setFiltros({ ...filtros, revisado_desde: '', revisado_hasta: '' })}
+          className="rounded px-2 py-1 text-gray-500 hover:text-red-700">×</button>}
+      </div>
     </div>
     <p className="text-xs text-gray-500 mb-3">Plazo para responder informado por ML · Horario de Monterrey · Última consulta logística del conjunto: {data.logistica_consultada_en ? fecha(data.logistica_consultada_en) : 'Pendiente de consulta en uno o más casos'}. Refresco cada seis horas; cada caso muestra la fecha de sus datos.</p>
     <div className="flex flex-wrap items-center gap-4 text-sm mb-4"><strong>{data.total} casos en la tabla</strong>
       {data.ocultos_sin_devolucion > 0 && <button type="button" className="text-gray-500 underline hover:text-blue-700" onClick={() => setFiltros({ ...filtros, devolucion_fisica: 'todas' })}>{data.ocultos_sin_devolucion} sin devolución física ocultos · ver</button>}
       <button type="button" onClick={exportar} disabled={exportando || !data.total}
-        title="Descarga los casos con los filtros actuales, ordenados por urgencia"
+        title="Descarga los casos con los filtros actuales (incluida la fecha de revisión), ordenados por urgencia"
         className="ml-auto rounded border border-gray-300 bg-white px-3 py-1.5 font-medium text-gray-800 hover:bg-gray-50 disabled:opacity-50">
         {exportando ? 'Exportando…' : 'Exportar Excel'}
       </button></div>

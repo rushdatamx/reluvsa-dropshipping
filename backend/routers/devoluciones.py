@@ -184,16 +184,59 @@ def _en_rango(item, fecha_desde, fecha_hasta):
             and (fecha_hasta is None or bool(item["creado_ml"]) and item["creado_ml"][:10] <= fecha_hasta.isoformat()))
 
 
-def _resumen(items):
+# Fecha de revisión (pedido de Gaby, 2026-12-22): "exportar sólo lo que revisé hoy".
+# Es `seguimiento_fecha`, el momento en que se marcó Revisado en el portal; si se
+# desmarca y se vuelve a marcar, cuenta el ÚLTIMO cambio (decisión de Mario). El día se
+# decide en hora de Monterrey, no en UTC (el PATCH guarda UTC).
+def _hoy_monterrey():
+    from zoneinfo import ZoneInfo
+    return datetime.now(ZoneInfo("America/Monterrey")).date()
+
+
+def _fecha_revision_local(item):
+    valor = item.get("seguimiento_fecha")
+    if not valor:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(valor).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)  # el PATCH siempre guarda UTC
+    return _fecha_local(dt.isoformat())
+
+
+def _revisado_en_rango(item, desde, hasta):
+    """Sin rango no filtra. Con rango exige Revisado ✓ (un caso desmarcado conserva la
+    fecha del desmarcado y NO cuenta) y la fecha local dentro del rango inclusivo."""
+    if desde is None and hasta is None:
+        return True
+    if not item.get("revisado"):
+        return False
+    revision = _fecha_revision_local(item)
+    if revision is None:
+        return False
+    dia = revision.date()
+    return (desde is None or dia >= desde) and (hasta is None or dia <= hasta)
+
+
+def _resumen(items, revisado_desde=None, revisado_hasta=None):
     """Tarjetas de conteo (2026-12-16): cuántos casos hay en el PERIODO. Universo =
     corte del 7-dic + rango de fechas + cuenta + devolución física; ignora a propósito
-    los demás filtros de la tabla (si no, el default "En camino" las dejaría en casi 0)."""
+    los demás filtros de la tabla (si no, el default "En camino" las dejaría en casi 0).
+    `revisadas_rango` (2026-12-22) = revisadas en el rango de revisión sobre ese mismo
+    universo; sin rango, las revisadas HOY (Monterrey)."""
+    if revisado_desde is None and revisado_hasta is None:
+        revisado_desde = revisado_hasta = _hoy_monterrey()
     return {"total": len(items),
             "mediacion": sum(bool(i["mediacion"]) for i in items),
             "revisadas": sum(bool(i["revisado"]) for i in items),
             "sin_revisar": sum(not i["revisado"] for i in items),
             "completas": sum(bool(i["completa"]) for i in items),
-            "incidencia": sum(i["estado_logistico"] == "incidencia" for i in items)}
+            "incidencia": sum(i["estado_logistico"] == "incidencia" for i in items),
+            "revisadas_rango": sum(_revisado_en_rango(i, revisado_desde, revisado_hasta) for i in items),
+            "revisadas_rango_desde": revisado_desde.isoformat() if revisado_desde else None,
+            "revisadas_rango_hasta": revisado_hasta.isoformat() if revisado_hasta else None}
 
 
 @router.get("")
@@ -206,16 +249,20 @@ def listar(cuenta: Optional[str] = None, almacen: Optional[str] = None,
            devolucion_fisica: Literal["si", "no", "todas"] = "si",
            mediacion_por: Optional[Literal["cliente", "vendedor", "mercado_libre"]] = None,
            completa: Optional[Literal["si", "no"]] = None,
-           revision: Optional[REVISIONES] = None):
+           revision: Optional[REVISIONES] = None,
+           revisado_desde: Optional[date] = None, revisado_hasta: Optional[date] = None):
     if fecha_desde and fecha_hasta and fecha_desde > fecha_hasta:
         raise HTTPException(422, "La fecha inicial debe ser anterior a la final")
+    if revisado_desde and revisado_hasta and revisado_desde > revisado_hasta:
+        raise HTTPException(422, "La fecha inicial de revisión debe ser anterior a la final")
     with get_db() as conn:
         rows = conn.execute("SELECT cuenta_ml, claim_id FROM ml_devoluciones").fetchall()
         all_items = [i for i in (_caso(conn, r["cuenta_ml"], r["claim_id"]) for r in rows) if _desde_corte(i)]
     almacenes = sorted({a for i in all_items for a in (i["almacen"] or "").split(", ") if a})
     resumen = _resumen([i for i in all_items if (not cuenta or i["cuenta_ml"] == cuenta)
                         and _en_rango(i, fecha_desde, fecha_hasta)
-                        and (devolucion_fisica == "todas" or i["devolucion_fisica"] == (devolucion_fisica == "si"))])
+                        and (devolucion_fisica == "todas" or i["devolucion_fisica"] == (devolucion_fisica == "si"))],
+                       revisado_desde, revisado_hasta)
     items = all_items
     origen = {"reclamo": "reclamo", "no_entregado": "envio"}.get(tipo)
     items = [i for i in items if (not cuenta or i["cuenta_ml"] == cuenta)
@@ -227,7 +274,8 @@ def listar(cuenta: Optional[str] = None, almacen: Optional[str] = None,
              and (completa is None or i["completa"] == (completa == "si"))
              and _coincide_revision(i, revision)
              and _coincide_estado_logistico(i, estado_logistico)
-             and _en_rango(i, fecha_desde, fecha_hasta)]
+             and _en_rango(i, fecha_desde, fecha_hasta)
+             and _revisado_en_rango(i, revisado_desde, revisado_hasta)]
     if vencimiento:
         now = datetime.now(timezone.utc)
         def coincide_plazo(item):
@@ -290,7 +338,8 @@ _SUBESTADOS = {"returned": "Devuelto al remitente", "returning_to_sender": "En r
 COLUMNAS_EXCEL = ["Tipo", "Cuenta", "Venta", "Reclamo / envío", "SKU", "Almacén", "Fecha de vencimiento",
                   "Plazo", "Quién debe actuar", "Albarán", "Fecha albarán", "Estado logístico",
                   "Estado del reclamo", "Devolución", "Mediación", "Mediación iniciada por",
-                  "Mediación reabierta por", "Revisión", "Comentario", "Completa",
+                  "Mediación reabierta por", "Revisión", "Fecha de revisión", "Revisado por",
+                  "Comentario", "Completa",
                   "Unidades reclamadas", "Motivo", "Devolución física", "Fecha de solicitud"]
 
 
@@ -365,6 +414,8 @@ def _fila_excel(item, ahora):
         "No aplica" if es_envio else (_actor_mediacion(item, item["mediacion_reabierta_por"])
                                       if item.get("mediacion_reabierta_por") else None),
         "Revisado" if item.get("revisado") else "Sin revisar",
+        _fecha_revision_local(item) if item.get("revisado") else None,
+        item.get("seguimiento_usuario") if item.get("revisado") else None,
         item.get("comentario"),
         _texto_completa(item),
         item.get("unidades_reclamadas"),
@@ -384,14 +435,16 @@ def exportar_excel(cuenta: Optional[str] = None, almacen: Optional[str] = None,
                    devolucion_fisica: Literal["si", "no", "todas"] = "si",
                    mediacion_por: Optional[Literal["cliente", "vendedor", "mercado_libre"]] = None,
                    completa: Optional[Literal["si", "no"]] = None,
-                   revision: Optional[REVISIONES] = None):
+                   revision: Optional[REVISIONES] = None,
+                   revisado_desde: Optional[date] = None, revisado_hasta: Optional[date] = None):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
     from openpyxl.utils import get_column_letter
     datos = listar(cuenta=cuenta, almacen=almacen, mediacion=mediacion, revisado=revisado,
                    estado_logistico=estado_logistico, fecha_desde=fecha_desde, fecha_hasta=fecha_hasta,
                    vencimiento=vencimiento, tipo=tipo, devolucion_fisica=devolucion_fisica,
-                   mediacion_por=mediacion_por, completa=completa, revision=revision)
+                   mediacion_por=mediacion_por, completa=completa, revision=revision,
+                   revisado_desde=revisado_desde, revisado_hasta=revisado_hasta)
     ahora = datetime.now(timezone.utc)
     libro = Workbook()
     hoja = libro.active
@@ -403,10 +456,10 @@ def exportar_excel(cuenta: Optional[str] = None, almacen: Optional[str] = None,
     for item in datos["items"]:
         hoja.append(_fila_excel(item, ahora))
     # Columnas de fecha por NOMBRE (con letras fijas se recorren al agregar columnas).
-    for nombre in ("Fecha de vencimiento", "Fecha de solicitud"):
+    for nombre in ("Fecha de vencimiento", "Fecha de revisión", "Fecha de solicitud"):
         for celda in hoja[get_column_letter(COLUMNAS_EXCEL.index(nombre) + 1)][1:]:
             celda.number_format = "dd/mm/yyyy hh:mm"
-    anchos = [13, 11, 20, 16, 18, 18, 18, 22, 24, 14, 14, 30, 16, 20, 15, 20, 20, 12, 40, 30, 10, 34, 40, 18]
+    anchos = [13, 11, 20, 16, 18, 18, 18, 22, 24, 14, 14, 30, 16, 20, 15, 20, 20, 12, 18, 26, 40, 30, 10, 34, 40, 18]
     for i, ancho in enumerate(anchos, start=1):
         hoja.column_dimensions[get_column_letter(i)].width = ancho
     hoja.freeze_panes = "A2"

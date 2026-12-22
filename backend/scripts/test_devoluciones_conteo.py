@@ -77,6 +77,14 @@ def listar(**params):
     return r.json()
 
 
+TARJETAS = ("total", "mediacion", "revisadas", "sin_revisar", "completas", "incidencia")
+
+
+def tarjetas(resumen):
+    """Las 6 tarjetas del periodo (la de fecha de revisión tiene su propia suite)."""
+    return {k: resumen[k] for k in TARJETAS}
+
+
 def ids(datos):
     return sorted(i["claim_id"] for i in datos["items"])
 
@@ -91,19 +99,19 @@ try:
     d = listar()
     check(ids(d) == ["A", "F", "G"], f"la tabla conserva el default En camino: {ids(d)}")
     esperado = {"total": 6, "mediacion": 2, "revisadas": 2, "sin_revisar": 4, "completas": 1, "incidencia": 1}
-    check(d["resumen"] == esperado, d["resumen"])
+    check(tarjetas(d["resumen"]) == esperado, d["resumen"])
     check(d["resumen"]["revisadas"] + d["resumen"]["sin_revisar"] == d["resumen"]["total"], "revisadas + sin revisar = total")
 
     # --- 2. Ignoran los demás filtros de la tabla ------------------------------------
     for params in ({"mediacion": "true"}, {"revision": "completado", "estado_logistico": "todos"},
                    {"tipo": "no_entregado"}, {"vencimiento": "vencido"}, {"almacen": "KIM"},
                    {"estado_logistico": "incidencia"}, {"mediacion_por": "cliente"}):
-        check(listar(**params)["resumen"] == esperado, f"el resumen no depende de {params}")
+        check(tarjetas(listar(**params)["resumen"]) == esperado, f"el resumen no depende de {params}")
 
     # --- 3. Sí dependen de fechas, cuenta y devolución física -------------------------
     check(listar(fecha_desde="2026-12-01")["resumen"]["total"] == 5, "fecha desde deja fuera a G")
     check(listar(fecha_hasta="2026-12-10")["resumen"]["total"] == 3, "fecha hasta: A, B y G")
-    r = listar(fecha_desde="2026-12-11", fecha_hasta="2026-12-12")["resumen"]
+    r = tarjetas(listar(fecha_desde="2026-12-11", fecha_hasta="2026-12-12")["resumen"])
     check(r == {"total": 2, "mediacion": 0, "revisadas": 1, "sin_revisar": 1, "completas": 1, "incidencia": 1}, r)
     r = listar(cuenta="secundaria")["resumen"]
     check(r["total"] == 1 and r["mediacion"] == 1, "cuenta secundaria: sólo F")

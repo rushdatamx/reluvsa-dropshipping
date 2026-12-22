@@ -3916,3 +3916,23 @@ falla, el concepto queda pendiente y visible.
 - **Hallazgo de paso (producción, sólo lectura):** la tabla `kits_vazlo_codigos` ya tiene
   1,519 códigos del 16-dic, generados con un master que sólo traía amortiguadores: sus números
   no coinciden con el Excel aprobado. Sin ventas KVZ todavía; decisión pendiente con Mario.
+
+## 2026-12-22 — Devoluciones: filtro por fecha de revisión («exportar lo que revisé hoy»)
+
+- **Pedido de Gaby:** exportar a Excel sólo lo revisado hoy; con «Revisión: Completado» le
+  salían todos y el filtro de fechas era el de solicitud.
+- **Diagnóstico (prod, sólo lectura):** el Excel ya usaba los filtros de la tabla; la única
+  fecha era `creado_ml`. De los 16 revisados desde el 15-dic, 0 tienen solicitud el día de su
+  revisión. El dato existía: `seguimiento_fecha` en los 67 revisados (5 hoy, 7 ayer). Todos
+  recientes están entregados → el default «En camino» los escondería.
+- **Decisiones de Mario:** fecha = momento en que se marca Revisado en el portal; se conserva
+  el último cambio; los revisados sí deben verse (la pantalla pasa a «Todos»); tarjeta nueva
+  «Revisadas hoy»; columnas «Fecha de revisión» y «Revisado por» en el Excel; filtro vacío por
+  default con botón «Hoy».
+- **Cambio:** `revisado_desde/hasta` en `listar` y `export.xlsx` (`_revisado_en_rango`, día en
+  hora de Monterrey, exige Revisado ✓); `resumen.revisadas_rango` (sin rango = hoy); 2 columnas
+  del Excel (26). Pantalla: campos, botón Hoy, «×», 7.ª tarjeta. Contrato en
+  `docs/devoluciones.md` §5i.
+- **Pruebas:** `test_devoluciones_fecha_revision.py` 36/36 (nueva); `test_devoluciones_conteo.py`
+  ajustada para comparar sólo las 6 tarjetas originales (35/35); resto de suites de
+  Devoluciones en verde; build del frontend OK. Sin red ni cambios en `ml_client`/sync.
