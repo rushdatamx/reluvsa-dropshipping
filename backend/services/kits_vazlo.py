@@ -28,7 +28,8 @@ import openpyxl
 
 from services.generador_plantilla import (ALIAS_PRODUCTO_VAZLO, MAX_DESCRIPCION, MAX_TITULO,
                                           FilaPublicacion, _sin_acentos)
-from services.parser_catalogo import _normalizar, _texto
+from services.parser_catalogo import _normalizar, _numero_positivo, _stock_entero, _texto
+from services.precio_publicacion import ParametrosPrecio, calcular_precio
 
 MOTOR_COMODIN = {"- -", "-", ""}
 LINEA_CANONICA = {
@@ -61,6 +62,10 @@ COLUMNAS_MASTER = {"marca": "MARCA", "modelo": "MODELO", "cilindraje": "CILINDRA
                    "anos": "AÑOS", "posicion": "POSICIÓN", "linea": "LINEA",
                    "producto": "PRODUCTO", "descripcion": "DESCRIPCION"}
 MARCA_KITS = "VAZLO"
+# Costo y stock por pieza (2026-12-22, pedido de Gaby): opcionales en el encabezado, pero un
+# kit sólo se crea si TODAS sus piezas traen costo y stock utilizables.
+COLUMNAS_DATOS = {"precio": ("precio",), "stock": ("existencias", "stock")}
+SIN_COSTO, SIN_STOCK = "Sin costo (Precio)", "Sin stock (Existencias)"
 
 
 # --- Lectura y armado (copia fiel del script aprobado) ------------------------
@@ -88,10 +93,13 @@ def _tiene_lado(pos):
     return "DER" in pos or "IZQ" in pos
 
 
-def leer_master(ruta):
+def leer_master(ruta, con_datos=False):
     """Primera pestaña del master VAZLO -> (filas, descartadas, {base: sku-MX}).
 
     Encabezados por nombre normalizado (como el lector del portal), no por posición.
+    Con ``con_datos=True`` agrega un 4º valor: ``{sku original: {"costo", "stock",
+    "motivos"}}`` leído de Precio (K, costo sin IVA) y Existencias (L). El armado de los
+    kits NO usa estos datos (la regla aprobada no cambia).
     """
     try:
         wb = openpyxl.load_workbook(ruta, read_only=True, data_only=True)
@@ -105,12 +113,21 @@ def leer_master(ruta):
             raise ValueError("Para armar los kits, el master VAZLO debe traer en la primera "
                              "pestaña los encabezados: " + ", ".join(faltan) + ".")
         ix = {k: enc.index(k) for k in COLUMNAS_MASTER}
+        ix_datos = {k: next((enc.index(a) for a in alias if a in enc), None)
+                    for k, alias in COLUMNAS_DATOS.items()}
+        crudos = defaultdict(lambda: {"costos": [], "stocks": []})
         filas, descartadas = [], 0
         for r in it:
             def g(k):
                 return r[ix[k]] if ix[k] < len(r) else None
             if not any(v is not None and _texto(v).strip() for v in r):
                 continue
+            if con_datos:
+                sku_d = _sku_txt(g("producto"))
+                if sku_d:
+                    for k, lista in (("precio", "costos"), ("stock", "stocks")):
+                        i = ix_datos[k]
+                        crudos[sku_d][lista].append(r[i] if i is not None and i < len(r) else None)
             m = re.fullmatch(r"(\d{4})-(\d{4})", _texto(g("anos")).strip())
             sku = _sku_txt(g("producto"))
             if not m or not sku or int(m[2]) < int(m[1]):
@@ -134,7 +151,87 @@ def leer_master(ruta):
             a_mx[base] = s
     for f in filas:
         f["sku"] = a_mx.get(f["sku"], f["sku"])
+    if con_datos:
+        return filas, descartadas, a_mx, {s: _dato_pieza(c) for s, c in crudos.items()}
     return filas, descartadas, a_mx
+
+
+def _dato_pieza(crudo) -> dict:
+    """Costo y stock de un SKU a partir de todas sus filas del master.
+
+    Mismo criterio que las piezas sueltas VAZLO (parser_catalogo._leer_master_vazlo):
+    vacío, inválido o distinto entre filas = sin dato, con su motivo.
+    """
+    motivos = []
+    costos = [None if _texto(v).strip() == "" else (_numero_positivo(v) or "invalido")
+              for v in crudo["costos"]]
+    distintos = set(costos)
+    costo = None
+    if distintos <= {None}:
+        motivos.append(SIN_COSTO)
+    elif len(distintos) == 1 and "invalido" not in distintos:
+        costo = next(iter(distintos))
+    else:
+        motivos.append("Precio vacío, inválido o distinto entre filas del SKU")
+
+    stocks = [_stock_entero(v) for v in crudo["stocks"]]
+    con_motivo = [m for _, m in stocks if m]
+    stock = None
+    if len(con_motivo) == len(stocks) and set(con_motivo) <= {"Stock vacío"}:
+        motivos.append(SIN_STOCK)
+    elif con_motivo:
+        motivos.append(next((m for m in con_motivo if m != "Stock vacío"),
+                            "Existencias vacías en algunas filas del SKU"))
+    elif len({v for v, _ in stocks}) > 1:
+        motivos.append("Stock diferente dentro del SKU")
+    else:
+        stock = stocks[0][0]
+    return {"costo": costo, "stock": stock, "motivos": motivos}
+
+
+def _completo(d) -> bool:
+    return bool(d) and d["costo"] is not None and d["stock"] is not None
+
+
+def datos_de_pieza(sku, datos_piezas, a_mx, inverso=None) -> Optional[dict]:
+    """Costo y stock de una pieza del kit; si los suyos están incompletos, los de su gemela
+    (``X`` <-> ``X-MX``: misma pieza, decisión de Mario 2026-12-22). Sin dato completo
+    devuelve lo que haya (para reportar el motivo) o ``None``."""
+    if inverso is None:
+        inverso = {mx: b for b, mx in a_mx.items()}
+    propio = datos_piezas.get(sku)
+    if _completo(propio):
+        return propio
+    gemela = datos_piezas.get(inverso.get(sku) or a_mx.get(sku, ""))
+    return gemela if _completo(gemela) else (propio or gemela)
+
+
+def filtrar_kits_con_datos(kits, datos_piezas, a_mx):
+    """-> (kits_ok, valores {key: (costo_kit, stock_kit)}, excluidos [(key, sku, motivo)]).
+
+    🔴 Si a UNA pieza le falta costo o stock, el kit NO se crea (decisión de Mario
+    2026-12-22): un precio sin una pieza saldría barato. costo_kit = Σ costo × cantidad;
+    stock_kit = min(stock // cantidad) = kits armables (un 0 sí es dato real).
+    """
+    inverso = {mx: b for b, mx in a_mx.items()}
+    kits_ok, valores, excluidos = {}, {}, []
+    for key, (comps, alt) in kits.items():
+        costo, stock, falta = 0.0, None, None
+        for sku, (cant, _) in comps.items():
+            d = datos_de_pieza(sku, datos_piezas, a_mx, inverso)
+            if not _completo(d):
+                motivos = (d or {}).get("motivos") or [SIN_COSTO, SIN_STOCK]
+                falta = (sku, "; ".join(motivos))
+                break
+            costo += d["costo"] * cant
+            armables = d["stock"] // cant
+            stock = armables if stock is None else min(stock, armables)
+        if falta:
+            excluidos.append((key,) + falta)
+            continue
+        kits_ok[key] = (comps, alt)
+        valores[key] = (round(costo, 2), stock)
+    return kits_ok, valores, excluidos
 
 
 def _armar(sel, linea):
@@ -441,19 +538,25 @@ class ResultadoKits:
 
 
 def filas_publicacion(kits, aplica, codigos, fotos=None, lineas=None,
-                      descripcion_base="") -> ResultadoKits:
+                      descripcion_base="", valores=None, params_precio=None) -> ResultadoKits:
     """Una fila por kit × auto × rango de años.
 
     - Kits con ``¿REVISAR?`` (alternativas en una posición) van a ``por_revisar`` con su
       detalle: NUNCA a Publicaciones (el kit trae las dos opciones; el cliente recibiría
       piezas de más).
     - Título > 60 -> ``titulos_por_corregir`` (mismo contrato que los otros masters).
-    - Precio y stock ``None``: el master VAZLO no los trae (celdas vacías, nunca 0).
+    - Precio = ``calcular_precio(costo_kit, línea, params_precio)`` (la fórmula de todos los
+      proveedores) y stock = kits armables, desde ``valores`` (``filtrar_kits_con_datos``).
+      Sin ``valores`` (llamadas antiguas) quedan ``None``: celdas vacías, nunca 0.
     """
     fotos = fotos or {}
+    valores = valores or {}
+    params_precio = params_precio or ParametrosPrecio()
     elegidas = {l.strip().upper() for l in lineas} if lineas else None
     autos_por_kit = defaultdict(list)
     for (linea, clave, marca, modelo, motor, version), anios in aplica.items():
+        if (linea, clave) not in kits:
+            continue  # kit no creado (le falta costo o stock a alguna pieza)
         for ini, fin in rangos(anios):
             autos_por_kit[(linea, clave)].append((marca, modelo, motor, ini, fin, version))
     res = ResultadoKits()
@@ -469,6 +572,8 @@ def filas_publicacion(kits, aplica, codigos, fotos=None, lineas=None,
         descripcion = describir_kit(linea, comps, textos, descripcion_base)
         orden = [s for s, _ in sorted(comps.items(), key=lambda kv: kv[1][1])]
         galeria = galeria_kit(orden, fotos)
+        costo_kit, stock_kit = valores.get(key, (None, None))
+        precio_kit = calcular_precio(costo_kit, linea, params_precio) if costo_kit is not None else None
         stats = res.por_linea.setdefault(linea, {"linea": linea, "kits": 0, "kits_por_revisar": 0,
                                                  "publicaciones": 0, "titulos_por_corregir": 0})
         stats["kits"] += 1
@@ -478,8 +583,8 @@ def filas_publicacion(kits, aplica, codigos, fotos=None, lineas=None,
             anios = str(ini) if ini == fin else f"{ini}/{fin}"
             titulo = titulo_kit(linea, comps, marca, modelo, motor, anios, version)
             candidato = titulo or titulo_kit(linea, comps, marca, modelo, motor, anios, version, True)
-            fila = FilaPublicacion(candidato, sku, linea, None, descripcion, f"{ini}-{fin}", False,
-                                   list(galeria), None, stock=None, marca=MARCA_KITS)
+            fila = FilaPublicacion(candidato, sku, linea, precio_kit, descripcion, f"{ini}-{fin}", False,
+                                   list(galeria), None, stock=stock_kit, marca=MARCA_KITS)
             if alt:
                 detalle = "\n".join(alt) + ("" if titulo else "\nTítulo excede 60 caracteres")
                 res.por_revisar.append((fila, detalle))

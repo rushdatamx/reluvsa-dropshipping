@@ -45,8 +45,8 @@ No toca la API de Mercado Libre.
 
 - Una fila por **kit × auto × rango de años** (los años seguidos se juntan, como en el script).
 - **SKU y Modelo** = `KVZ-#####`. **Marca** = VAZLO.
-- **Precio, Cantidad y bodega VAZLO** quedan vacíos (`None`), nunca en 0: el master no trae
-  precio ni existencias. Las otras bodegas van en 0, como en el resto de proveedores.
+- **Precio, Cantidad y bodega VAZLO** salen de las piezas (ver «Precio y stock del kit»). Las
+  otras bodegas van en 0, como en el resto de proveedores.
 - **Título**, máximo 60 caracteres y nunca recortado. Se prueba en cascada:
   1. `KIT|PAR|JUEGO <LÍNEA> para <MARCA> <MODELO> <MOTOR> <AÑOS> <VERSIÓN>`
   2. sin MARCA
@@ -76,10 +76,41 @@ No toca la API de Mercado Libre.
 - Filtro por **línea** (`lineas`) y cruce contra el reporte de Publicaciones ML
   (`cruzar_variantes`, por SKU + título), igual que los demás masters.
 
+## 🔴 Precio y stock del kit (2026-12-22, pedido de Gaby)
+
+Fuente: **el mismo master**, columnas `Precio` (K, costo sin IVA en MXN) y `Existencias` (L) de
+cada pieza. `kits_vazlo.leer_master(ruta, con_datos=True)` las lee por SKU original, y
+`filtrar_kits_con_datos` decide qué kits se crean. **El armado (`generar`) no cambia.**
+
+- **Costo del kit** = Σ (costo de la pieza × cantidad en el kit). Un par cuenta doble.
+- **Precio** = `calcular_precio(costo_kit, línea, params)`: la fórmula de todos los proveedores
+  (IVA, utilidad, envío de pantalla / `ENVIO_POR_LINEA` una vez por publicación, comisión
+  dividida), con los parámetros que Gaby teclea. Envío Gratis sale del precio, como siempre.
+- **Cantidad y bodega VAZLO** = kits armables = `min(stock de la pieza // cantidad)`. Un **0 sí
+  se escribe**: hay datos, pero no alcanza para armar uno.
+- 🔴 **Si a UNA pieza le falta costo o stock, el kit NO se crea** (decisión de Mario): no sale en
+  ninguna hoja, no recibe código KVZ y no entra a `kit_componentes`. Un precio sin una pieza
+  saldría barato. Mismo criterio de validez que las piezas sueltas VAZLO: vacío, inválido, ≤ 0
+  (costo), decimal o negativo (stock) o **distinto entre filas del mismo SKU** = sin dato.
+- **Gemelas `-MX`:** si la pieza del kit (`7872-MX`) no trae dato completo, se toma el de su
+  gemela (`7872`), y al revés. Es la misma pieza.
+- **Kits por revisar** siguen la misma regla. Si están completos, se calculan sobre todas las
+  piezas listadas (incluidas las dos opciones); son para que Gaby decida, no se publican.
+- **Análisis:** `kits.excluidos_sin_datos`, `kits.piezas_sin_datos` y `errores` (una fila por
+  pieza: motivo y cuántos kits bloquea, ordenadas de más a menos kits). Si no queda **ningún**
+  kit (master sin Precio/Existencias) → 400 con un mensaje que lo explica.
+- Si un kit excluido vuelve a estar completo, recibe su código entonces (`MAX + 1`); ningún
+  código se mueve ni se reutiliza.
+
+Medido con el master unificado más un precio de prueba de $100 y `STOCK VAZLO.xlsx` (nov):
+11,136 kits creados, 927 no creados por 373 piezas sin datos, 25,730 publicaciones;
+Cavalier (8476H + 8607) = (200 × 1.16 × 1.5) / 0.87 = $400.00. Analizar ~13 s, generar una
+línea ~14 s, pico ~345 MB.
+
 ## Módulo 1: `kit_componentes`
 
-- Se carga **al generar**, en la misma transacción que los códigos, con **todos** los kits del
-  master (no sólo las líneas filtradas), `proveedor_id` = VAZLO y el código de pieza tal cual
+- Se carga **al generar**, en la misma transacción que los códigos, con **todos** los kits
+  creados del master (no sólo las líneas filtradas; los que no tienen costo o stock no entran), `proveedor_id` = VAZLO y el código de pieza tal cual
   del master. En las gemelas, con `-MX`.
 - 🔴 La carga **no es accesoria**: si falla, la descarga falla (500 con mensaje claro). Un kit
   publicado sin sus piezas dejaría sus facturas sin cruzar.
@@ -119,8 +150,8 @@ Las fotos de AutoAzur miden 800×800. Decisión de Mario (2026-12-15): el perfil
 
 ## Pendientes
 
-- Precio y stock del kit, cuando el master los traiga. Regla propuesta: precio = suma de piezas
-  × cantidad; stock = mínimo de (stock de pieza ÷ cantidad).
+- Que Gaby llene Precio y Existencias en el master (el unificado de dic-2026 los trae vacíos:
+  con él no se crea ningún kit).
 - Verificar con el primer XML de VAZLO el código facturado y si trae el número de venta (para
   un cruce directo por número, como CAUPLAS).
 - Gaby: decidir qué hacer con los kits por revisar y validar los alias de línea.

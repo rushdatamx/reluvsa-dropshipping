@@ -332,7 +332,7 @@ export default function Publicaciones() {
           )}
 
           <Campo label={proveedor === 'AG' ? (tipoAg === 'kits' ? 'Catálogo de kits AG' : 'Catálogo de productos individuales AG') : 'Catálogo del proveedor'}
-                 hint={proveedor === 'AG' ? (tipoAg === 'kits' ? 'Combos por aplicaciones AG.xlsx; Código, Producto, Aplicación, años, Stock y Precio' : 'Master AG.xlsx; catálogo individual con equivalencias y compatibilidades') : proveedor === 'VAZLO' ? 'MASTER VAZLO.xlsx; sólo la primera pestaña: Marca, Modelo, Cilindraje, Años, Posición, Línea, Producto (SKU), Descripción, Notas Esp, Precio y Existencias' : proveedor === 'SPR' ? 'MASIVO SPR.xlsx tal cual, con sus 4 pestañas: Aplicaciones, Propiedades (precio y existencias), OEMs y Conversiones' : 'El Excel con sus claves y precios'}>
+                 hint={proveedor === 'AG' ? (tipoAg === 'kits' ? 'Combos por aplicaciones AG.xlsx; Código, Producto, Aplicación, años, Stock y Precio' : 'Master AG.xlsx; catálogo individual con equivalencias y compatibilidades') : proveedor === 'VAZLO' ? (tipoVazlo === 'kits' ? 'MASTER VAZLO.xlsx; sólo la primera pestaña. Para los kits, Precio (costo sin IVA) y Existencias son obligatorios en cada pieza: un kit con una pieza sin ellos no se crea' : 'MASTER VAZLO.xlsx; sólo la primera pestaña: Marca, Modelo, Cilindraje, Años, Posición, Línea, Producto (SKU), Descripción, Notas Esp, Precio y Existencias') : proveedor === 'SPR' ? 'MASIVO SPR.xlsx tal cual, con sus 4 pestañas: Aplicaciones, Propiedades (precio y existencias), OEMs y Conversiones' : 'El Excel con sus claves y precios'}>
             <input type="file" accept=".xlsx" className="w-full text-sm mt-2"
                    onChange={(e) => setCatalogo(e.target.files?.[0] || null)} />
           </Campo>
@@ -524,7 +524,16 @@ export default function Publicaciones() {
                 {' '}{analisis.kits.titulos_por_corregir.toLocaleString('es-MX')} títulos pasan de 60 caracteres y van a «Títulos por corregir».
               </p>
               <p>
-                Precio y Cantidad quedan vacíos (el master no los trae). Fotos: {analisis.kits.kits_con_todas.toLocaleString('es-MX')} kits con
+                <strong>Precio</strong> = suma del costo de las piezas × su cantidad en el kit, con la fórmula de abajo
+                (IVA, utilidad, envío y comisión). <strong>Cantidad</strong> = kits que se pueden armar: manda la pieza con menos stock.
+                {analisis.kits.excluidos_sin_datos > 0 && (
+                  <> <strong>{analisis.kits.excluidos_sin_datos.toLocaleString('es-MX')} kits no se crearon</strong> porque
+                  a alguna pieza le falta Precio o Existencias ({analisis.kits.piezas_sin_datos.toLocaleString('es-MX')} piezas;
+                  la lista está en «Registros excluidos»).</>
+                )}
+              </p>
+              <p>
+                Fotos: {analisis.kits.kits_con_todas.toLocaleString('es-MX')} kits con
                 todas, {analisis.kits.kits_con_algunas.toLocaleString('es-MX')} con algunas y {analisis.kits.kits_sin_foto.toLocaleString('es-MX')} sin foto.
                 Al generar, las piezas de cada kit se cargan al Módulo 1 para que las facturas de VAZLO crucen.
               </p>

@@ -15,6 +15,7 @@
 
 | Sesión | Tema | Estado hoy |
 |---|---|---|
+| [2026-12-22 (b)](#2026-12-22-b--kits-vazlo-precio-y-stock-desde-las-piezas) | Módulo 2: Kits VAZLO con precio y stock | ✅ Implementado y probado localmente |
 | [2026-12-15 (c)](#2026-12-15-c--spr-desglosa-por-año-como-kims) | Módulo 2: SPR desglosa por año | ✅ Implementado y probado localmente |
 | [2026-12-15 (b)](#2026-12-15-b--kits-vazlo-dentro-del-portal) | Módulo 2 + Módulo 1: Kits VAZLO en el portal | ✅ Implementado y probado localmente |
 | [2026-12-15](#2026-12-15--publicaciones-masivas-alta-del-proveedor-spr) | Módulo 2: proveedor SPR (4 pestañas) | ✅ Implementado y probado localmente |
@@ -3936,3 +3937,30 @@ falla, el concepto queda pendiente y visible.
 - **Pruebas:** `test_devoluciones_fecha_revision.py` 36/36 (nueva); `test_devoluciones_conteo.py`
   ajustada para comparar sólo las 6 tarjetas originales (35/35); resto de suites de
   Devoluciones en verde; build del frontend OK. Sin red ni cambios en `ml_client`/sync.
+
+## 2026-12-22 (b) — Kits VAZLO: precio y stock desde las piezas
+
+- **Pedido de Gaby:** que el precio del kit sume el costo de sus piezas y pase por la fórmula
+  del portal (IVA, comisión, etc.), y que la cantidad sea la de la pieza con menos stock.
+- **Diagnóstico:** la fórmula (`calcular_precio`) y la lectura de Precio/Existencias de las piezas
+  sueltas ya existían; los kits las ignoraban (`None` fijo) y `_generar_kits_vazlo` ni siquiera
+  pasaba los parámetros de pantalla. El master unificado trae Precio y Existencias **vacíos en
+  las 146,581 filas**. No hay archivo de costos; `STOCK VAZLO.xlsx` (nov) cubre 11,469 de las
+  11,910 piezas de kits.
+- **Decisiones de Mario:** fuente = el mismo master (columnas K/L); pieza sin dato → el kit no se
+  crea; gemela `-MX` presta su dato; envío igual que los demás proveedores; kits por revisar con
+  la misma regla.
+- **Cambio:** `leer_master(con_datos=True)` + `_dato_pieza` (mismo criterio que las piezas
+  sueltas), `datos_de_pieza` (gemela), `filtrar_kits_con_datos` (costo Σ × cantidad, stock
+  mínimo armable, excluidos con motivo) y `filas_publicacion(valores, params_precio)`. El router
+  filtra antes de asignar códigos y cargar `kit_componentes`, pasa `ParametrosPrecio` de
+  pantalla, reporta las piezas que bloquean kits y devuelve 400 si no queda ninguno. Texto de la
+  UI actualizado. `generar()` intacto.
+- **Bug atrapado por la prueba:** `aplica` seguía trayendo los kits excluidos y
+  `filas_publicacion` tronaba con `KeyError` al buscar su código: ahora los salta.
+- **Pruebas:** `test_kits_vazlo_portal.py` todo OK (23 checks nuevos; igualdad con el script
+  intacta); `test_publicaciones_vazlo.py` 62/62; `test_publicaciones_masivas.py` 92/92;
+  `test_publicaciones_amazon.py` 74/74; `test_publicaciones_spr.py` 50/50. Master real con
+  precio de prueba + stock de noviembre: 11,136 kits / 927 no creados / 373 piezas sin datos;
+  pico ~345 MB. Producción (sólo lectura): 1,519 códigos KVZ ya registrados, así que los nuevos
+  siguen en `MAX + 1`.

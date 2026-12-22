@@ -426,7 +426,8 @@ dropshipping-reluvsa/
 │   │   ├── generador_amazon.py  # ⭐ MÓDULO 2 Amazon: 1 ficha por SKU (título ≤75, viñetas, GTIN)
 │   │   ├── plantilla_amazon.py  # ⭐ MÓDULO 2 Amazon: lee/escribe la plantilla de Seller Central por clave
 │   │   ├── kits_vazlo.py        # ⭐ MÓDULO 2: Kits VAZLO (códigos KVZ permanentes,
-│   │   │                        #   Kits por revisar, carga a kit_componentes)
+│   │   │                        #   Kits por revisar, carga a kit_componentes,
+│   │   │                        #   precio = Σ piezas, stock = pieza con menos)
 │   │   ├── envio_pack.py        # ⭐ ENVIO_CUBRE_VENTA: el envío del carrito cubre a las N
 │   │   │                        #   ventas del pack (BUG A). 🔴 pack_id contra pack_id,
 │   │   │                        #   NUNCA contra num_venta (268 números ambiguos)
@@ -650,7 +651,7 @@ Convenciones:
 | Media | **Módulo 2: VAZLO — validar con Gaby** | Desplegado 2026-12-03 (`master_vazlo`, commits `6b17b8f`/`1448314`). Falta: primera corrida real de Gaby (generar por línea), validar los alias de línea, vigilar la memoria (~340 MB al generar las 30.8k filas; sólo rangos desde 2026-12-07). Ver `docs/master-vazlo-publicaciones-masivas.md`. |
 | Media | **Módulo 2: SPR — validar con Gaby** | Agregado 2026-12-15 (`master_spr`, 4 pestañas sin unificar, marca = EMPRESA por SKU, bodega SPR al final). Falta: primera corrida de Gaby, validar alias de línea/posición, fuente de fotos y vigilar memoria (~2 GB al generar las 226k filas desde el desglose por año del 2026-12-15). Ver `docs/master-spr-publicaciones-masivas.md`. |
 | Media | **Módulo 2: Amazon — piloto con Gaby** | Destino Amazon agregado 2026-12-16 (1 ficha por SKU, llena la plantilla de Seller Central que sube Gaby). Falta: piloto de ≤ 15 fichas, dar de alta las marcas de proveedor y la exención de GTIN en Seller Central, revisar el informe de procesamiento. Ver `docs/amazon-publicaciones-masivas.md`. |
-| Media | **Módulo 2: Kits VAZLO — validar con Gaby** | Integrados al portal 2026-12-15 (opción "Kits VAZLO" en Publicaciones; códigos KVZ permanentes; carga a `kit_componentes`; cruce exacto VAZLO en el matcher). Falta: primera corrida de Gaby, decidir qué hacer con los 4,166 kits por revisar, precio/stock de kit cuando el master los traiga y verificar con el primer XML de VAZLO el código facturado y si trae el # de venta. Ver `docs/kits-vazlo-portal.md`. |
+| Media | **Módulo 2: Kits VAZLO — validar con Gaby** | Integrados al portal 2026-12-15 (opción "Kits VAZLO" en Publicaciones; códigos KVZ permanentes; carga a `kit_componentes`; cruce exacto VAZLO en el matcher). Falta: primera corrida de Gaby, decidir qué hacer con los 4,166 kits por revisar, que llene Precio y Existencias en el master (precio/stock del kit implementados 2026-12-22; sin ellos no se crea ningún kit) y verificar con el primer XML de VAZLO el código facturado y si trae el # de venta. Ver `docs/kits-vazlo-portal.md`. |
 | Media | **Código diario de autorización de envíos en el portal** | La API de ML NO lo trae (verificado 2026-12-08, ambas cuentas). Plan: correo diario de ML → n8n → `POST /api/codigos-envio` → tarjeta sólo admin. Nada construido aún. Ver `docs/codigo-autorizacion-envios-n8n.md`. |
 | Media | **Stock directo a la API de AutoAzur** | Railway Pro con Static Outbound IPs (3 IPs compartidas, AutoAzur debe aprobar las 3). Falta redeploy + ticket + docs/credenciales de AutoAzur. Ver `docs/integracion-autoazur-api.md`. |
 | Baja | Rotar la password del admin `gaby@reluvsa.com` | Higiene, pendiente desde junio. |
@@ -876,7 +877,10 @@ Línea base: 37,131 filas, 5,089 SKU, 30,815 publicaciones, 4,665 por corregir. 
 `services/kits_vazlo.py` es copia fiel del script aprobado (la regla NO se rediseña).
 🔴 **Códigos KVZ permanentes** en `kits_vazlo_codigos` (firma = línea + piezas × cantidad; nunca se
 renumera ni se reutiliza). 🔴 Los kits "¿Revisar?" van a la hoja **Kits por revisar**, nunca a
-Publicaciones. Precio/stock vacíos. El libro trae además la pestaña **Componentes de kits** (una fila por pieza, con autofiltro) y «Kits por revisar» suma la columna COMPONENTES; Publicaciones no cambia (2026-12-17). Al **generar** se cargan las piezas a `kit_componentes`
+Publicaciones. 🔴 **Precio y stock salen de las piezas** (2026-12-22): costo = Σ costo × cantidad →
+`calcular_precio` con los parámetros de pantalla; Cantidad = `min(stock // cantidad)`. Si a UNA
+pieza le falta Precio o Existencias (o son inconsistentes) **el kit no se crea** (ni código ni
+`kit_componentes`); la gemela `-MX` presta su dato. El libro trae además la pestaña **Componentes de kits** (una fila por pieza, con autofiltro) y «Kits por revisar» suma la columna COMPONENTES; Publicaciones no cambia (2026-12-17). Al **generar** se cargan las piezas a `kit_componentes`
 (proveedor VAZLO, código con `-MX` como factura VAZLO); si falla, la descarga falla.
 🔴 El matcher cruza VAZLO **exacto** (sólo tolera `-MX`; `1012` ≠ `1012R`). Contrato en
 `docs/kits-vazlo-portal.md`; regresión `test_kits_vazlo_portal.py`.

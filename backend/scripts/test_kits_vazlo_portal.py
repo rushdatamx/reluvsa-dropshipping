@@ -5,7 +5,10 @@ Fija lo que NO se puede romper:
   R2. Códigos KVZ PERMANENTES: una firma conserva su código; quitar una pieza del master no
       renumera los demás kits; un kit nuevo recibe MAX + 1; un código no se reutiliza.
   R3. Los kits "¿Revisar?" NUNCA van a Publicaciones (van a "Kits por revisar").
-  R4. Títulos ≤ 60; precio y stock vacíos (None), nunca 0.
+  R4. Títulos ≤ 60. Precio = calcular_precio(Σ costo × cantidad) con los parámetros de
+      pantalla; stock = kits armables (mínimo de stock ÷ cantidad). Si a UNA pieza le falta
+      costo o stock (o es inconsistente) el kit NO se crea: ni código ni kit_componentes.
+      La gemela -MX presta su dato.
   R5. /analizar no escribe en la BD; /generar registra códigos y kit_componentes (VAZLO).
   R6. Matcher: VAZLO cruza EXACTO (sólo tolera -MX); '1012' no cae en un kit con '1012R'.
 
@@ -60,13 +63,21 @@ FILAS = [
 ]
 
 
-def _master(filas, nombre):
+# Costo sin IVA y existencias por SKU (columnas Precio / Existencias del master).
+# 7872-MX no trae dato a propósito: lo toma de su gemela 7872. 7873 con stock 0.
+DATOS = {"8476H": (100, 10), "8607": (50, 3), "60-086": (80, 5), "40-057": (70, 4),
+         "40-382": (75, 6), "7872": (40, 8), "7873": (45, 0), "9901": (30, 7), "9902": (30, 7)}
+
+
+def _master(filas, nombre, datos=DATOS):
     ruta = os.path.join(_TMP, nombre)
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.append(ENC)
     for f in filas:
-        ws.append(list(f) + ["", "", None, None])
+        f = list(f)
+        precio, stock = (f[8], f[9]) if len(f) > 8 else datos.get(f[6], (None, None))
+        ws.append(f[:8] + ["", "", precio, stock])
     wb.save(ruta)
     return ruta
 
@@ -126,7 +137,8 @@ check(all(len(f.titulo) <= 60 for f in res.filas), "todos los títulos ≤ 60")
 check(len(res.titulos_por_corregir) >= 1 and all(len(e["titulo_candidato"]) > 60
                                                   for e in res.titulos_por_corregir),
       "el título largo va a Títulos por corregir (sin recortar)")
-check(all(f.precio is None and f.stock is None for f in res.filas), "precio y stock vacíos, nunca 0")
+check(all(f.precio is None and f.stock is None for f in res.filas),
+      "sin valores (llamada antigua) precio y stock quedan vacíos, nunca 0")
 cav_fila = next(f for f in res.filas if f.sku == c1[cav[0]])
 # Con marca mide 67: la cascada la quita antes de abreviar la línea (como VAZLO piezas).
 check(cav_fila.titulo == "KIT SOPORTE DE MOTOR para CAVALIER L3 1.3 2022/2024 AUT.",
@@ -202,10 +214,72 @@ pub = wb["Publicaciones"]
 hdr = [c.value for c in pub[1]]
 fila2 = [c.value for c in pub[2]]
 check(fila2[hdr.index("Precio")] is None and fila2[hdr.index("Cantidad")] is None
-      and fila2[hdr.index("VAZLO")] is None, "Precio, Cantidad y bodega VAZLO vacíos en la plantilla")
+      and fila2[hdr.index("VAZLO")] is None, "sin valores: Precio, Cantidad y bodega VAZLO vacíos")
 con_fotos = [[c.value for c in r] for r in pub.iter_rows(min_row=2) if r[hdr.index("SKU")].value == c1[cav[0]]]
 check(con_fotos and con_fotos[0][hdr.index("Imagen2")] == "https://x/8607.jpg",
       "la plantilla escribe la galería del kit (Imagen2 = segunda pieza)")
+
+print("\n[3b] Precio y stock del kit (pedido de Gaby 2026-12-22)")
+from services.precio_publicacion import ParametrosPrecio, calcular_precio  # noqa: E402
+_, _, a_mx_d, datos = kv.leer_master(M, con_datos=True)
+check(datos["8476H"] == {"costo": 100.0, "stock": 10, "motivos": []}, "lee Precio y Existencias por pieza")
+ok, valores, excl = kv.filtrar_kits_con_datos(kits, datos, a_mx_d)
+check(ok == kits and not excl, "con todos los datos se crean todos los kits")
+check(valores[cav[0]] == (150.0, 3), f"Cavalier: costo 100+50, stock min(10,3) = 3 ({valores[cav[0]]})")
+check(valores[sen[0]] == (160.0, 2), f"Sentra (par): costo 2 × 80, stock 5 // 2 = 2 ({valores[sen[0]]})")
+check(valores[jet[0]] == (290.0, 2), f"Jetta por revisar: 2×70 + 2×75, stock min(2,3) ({valores[jet[0]]})")
+check(valores[fig[0]] == (85.0, 0), f"Figo: 7872-MX toma el dato de su gemela 7872; 7873 en 0 -> stock 0 ({valores[fig[0]]})")
+pp = ParametrosPrecio(iva=0.16, utilidad=0.40, comision_ml=0.15, envio_default=90)
+res_p = kv.filas_publicacion(kits, aplica, c1, valores=valores, params_precio=pp)
+cav_p = next(f for f in res_p.filas if f.sku == c1[cav[0]])
+esperado = round((150 * 1.16 * 1.40 + 90) / 0.85, 2)
+check(cav_p.precio == esperado == calcular_precio(150, "SOPORTE DE MOTOR", pp),
+      f"precio con los parámetros de pantalla: {cav_p.precio} == {esperado}")
+check(cav_p.stock == 3, "Cantidad = kits armables")
+check(all(f.precio is not None and f.stock is not None for f, _ in res_p.por_revisar)
+      and all(e["fila_publicacion"].precio is not None for e in res_p.titulos_por_corregir),
+      "Kits por revisar y Títulos por corregir también llevan precio y stock")
+check(next(f for f in res_p.filas if f.sku == c1[fig[0]]).stock == 0, "stock 0 se escribe como 0 (dato real)")
+
+def _excluidos(filas_m, nombre, datos_m=DATOS):
+    f_, _, amx, d_ = kv.leer_master(_master(filas_m, nombre, datos_m), con_datos=True)
+    k_, _ = kv.generar(f_)
+    return kv.filtrar_kits_con_datos(k_, d_, amx)
+
+sin_costo = dict(DATOS, **{"8607": (None, 3)})
+ok2, _, ex2 = _excluidos(FILAS, "m_sin_costo.xlsx", sin_costo)
+check(cav[0] not in ok2 and any(e[0] == cav[0] and e[1] == "8607" and "costo" in e[2].lower() for e in ex2)
+      and len(ok2) == len(kits) - 1, "pieza sin costo -> el kit NO se crea (los demás sí)")
+ok3, _, ex3 = _excluidos(FILAS, "m_sin_stock.xlsx", dict(DATOS, **{"60-086": (80, None)}))
+check(sen[0] not in ok3 and any(e[1] == "60-086" and "stock" in e[2].lower() for e in ex3),
+      "pieza sin stock -> el kit NO se crea")
+inconsistente = [list(f) + ([90, 5] if f[6] == "60-086" and "IZQ" in f[4] else [80, 5] if f[6] == "60-086" else list(DATOS.get(f[6], (None, None))))
+                 for f in FILAS]
+ok4, _, ex4 = _excluidos(inconsistente, "m_inconsistente.xlsx")
+check(sen[0] not in ok4 and any(e[1] == "60-086" and "distinto" in e[2] for e in ex4),
+      "precio distinto entre filas del mismo SKU -> el kit NO se crea")
+decimal = [list(f) + ([40, 2.5] if f[6] == "7873" else list(DATOS.get(f[6], (None, None)))) for f in FILAS]
+ok5, _, _ = _excluidos(decimal, "m_decimal.xlsx")
+check(fig[0] not in ok5, "stock decimal -> el kit NO se crea")
+ok6, _, _ = _excluidos(FILAS, "m_sin_gemela.xlsx", dict(DATOS, **{"7872": (None, None)}))
+check(fig[0] not in ok6, "sin dato en la -MX ni en su gemela -> el kit NO se crea")
+
+destino_p = os.path.join(_TMP, "plantilla_precio.xlsx")
+escribir_xlsx(res_p.filas, ConfiguracionProveedor(codigo_bodega="VAZLO", marca="VAZLO", params_precio=pp),
+              destino_p, titulos_por_corregir=res_p.titulos_por_corregir, kits_por_revisar=res_p.por_revisar)
+pub_p = openpyxl.load_workbook(destino_p)["Publicaciones"]
+hdr_p = [c.value for c in pub_p[1]]
+por_sku = {r[hdr_p.index("SKU")].value: [c.value for c in r] for r in pub_p.iter_rows(min_row=2)}
+f_cav = por_sku[c1[cav[0]]]
+check(f_cav[hdr_p.index("Precio")] == esperado and f_cav[hdr_p.index("Cantidad")] == 3
+      and f_cav[hdr_p.index("VAZLO")] == 3, "plantilla: Precio, Cantidad y bodega VAZLO llenos")
+envio = next(h for h in hdr_p if h.startswith("Envio Gratis"))
+check(f_cav[hdr_p.index(envio)] == "Si" and esperado >= 299, "Envío Gratis = Si con precio ≥ $299")
+barato = kv.filas_publicacion(kits, aplica, c1, valores={k: (20.0, 1) for k in kits})
+destino_b = os.path.join(_TMP, "plantilla_barata.xlsx")
+escribir_xlsx(barato.filas, ConfiguracionProveedor(codigo_bodega="VAZLO", marca="VAZLO"), destino_b)
+pub_b = openpyxl.load_workbook(destino_b)["Publicaciones"]
+check(pub_b.cell(2, hdr_p.index(envio) + 1).value == "No", "Envío Gratis = No con precio < $299")
 
 print("\n[4] Router: analizar no escribe; generar registra códigos y Módulo 1")
 _TMP2 = tempfile.mkdtemp()
@@ -224,7 +298,9 @@ with database.get_db() as conn:
 check(r["formato"] == "kits_vazlo" and r["kits"]["total"] == len(kits) and r["kits"]["por_revisar"] == 1,
       f"análisis: {r['kits']['total']} kits, {r['kits']['por_revisar']} por revisar")
 check(n_cod == 0 and n_kc == 0, "analizar NO escribe en la BD")
-filas_g, corr, rev, _, cfg, comp_g = rp._generar_kits_vazlo(Path(M), None, None, "", "", "")
+filas_g, corr, rev, _, cfg, comp_g = rp._generar_kits_vazlo(Path(M), None, None, "", "", "", pp)
+check(cfg.params_precio is pp and next(f for f in filas_g if f.sku.startswith("KVZ")).precio is not None,
+      "generar usa los parámetros de precio de pantalla")
 check(len(comp_g) == sum(len(c) for c, _ in kits.values()) and comp_g[0]["kit"].startswith("KVZ-"),
       "generar devuelve una fila de componentes por pieza de cada kit del archivo")
 with database.get_db() as conn:
@@ -242,6 +318,32 @@ try:
 except rp.HTTPException as exc:
     check(exc.status_code == 400, "Kits en otro proveedor -> 400")
 check(rp._es_kits_vazlo(perfil_de("VAZLO"), "") is False, "tipo vacío = individuales (compatibilidad)")
+
+_TMP3 = tempfile.mkdtemp()
+os.environ["DATABASE_PATH"] = os.path.join(_TMP3, "s.db")
+importlib.reload(database)
+database.init_database()
+rp.get_db = database.get_db
+M_sc = _master(FILAS, "m_router_sin_costo.xlsx", sin_costo)
+r_sc = rp._analizar_kits_vazlo(perfil_de("VAZLO"), Path(M_sc), None, None)
+check(r_sc["kits"]["total"] == len(kits) - 1 and r_sc["kits"]["excluidos_sin_datos"] == 1
+      and r_sc["errores"] and r_sc["errores"][0]["clave"] == "8607",
+      "análisis: reporta el kit no creado y la pieza que falta (8607)")
+rp._generar_kits_vazlo(Path(M_sc), None, None, "", "", "")
+with database.get_db() as conn:
+    kc_sc = {x[0] for x in conn.execute("SELECT componente_codigo FROM kit_componentes")}
+    n_sc = conn.execute("SELECT COUNT(*) FROM kits_vazlo_codigos").fetchone()[0]
+check(n_sc == len(kits) - 1 and "8607" not in kc_sc and "8476H" not in kc_sc,
+      "el kit no creado no recibe código KVZ ni entra a kit_componentes")
+M_vacio = _master(FILAS, "m_vacio.xlsx", {})
+for nombre, fn in (("analizar", lambda: rp._analizar_kits_vazlo(perfil_de("VAZLO"), Path(M_vacio), None, None)),
+                   ("generar", lambda: rp._generar_kits_vazlo(Path(M_vacio), None, None, "", "", ""))):
+    try:
+        fn()
+        check(False, f"{nombre}: master sin Precio/Existencias -> 400")
+    except rp.HTTPException as exc:
+        check(exc.status_code == 400 and "Precio" in exc.detail and "Existencias" in exc.detail,
+              f"{nombre}: master sin Precio/Existencias -> 400 claro")
 
 print("\n[5] Matcher: cruce exacto para VAZLO")
 with database.get_db() as conn:

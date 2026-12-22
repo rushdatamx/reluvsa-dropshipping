@@ -195,9 +195,13 @@ def _es_kits_vazlo(perfil, tipo_vazlo) -> bool:
 
 
 def _preparar_kits_vazlo(ruta_cat, imagenes_vazlo):
-    """Lee el master, arma los kits (regla aprobada) y cruza las fotos por pieza."""
+    """Lee el master, arma los kits (regla aprobada), deja sólo los que tienen costo y stock
+    en TODAS sus piezas y cruza las fotos por pieza.
+
+    -> (filas_master, descartadas, kits, aplica, fotos, resumen_fotos, valores, excluidos)
+    """
     try:
-        filas_master, descartadas, a_mx = kits_vazlo.leer_master(ruta_cat)
+        filas_master, descartadas, a_mx, datos_piezas = kits_vazlo.leer_master(ruta_cat, con_datos=True)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     if not filas_master:
@@ -205,12 +209,30 @@ def _preparar_kits_vazlo(ruta_cat, imagenes_vazlo):
     kits, aplica = kits_vazlo.generar(filas_master)
     if not kits:
         raise HTTPException(status_code=400, detail="Con este master no se arma ningún kit.")
+    # 🔴 Un kit sin costo o stock en alguna pieza NO se crea (ni código ni kit_componentes).
+    kits, valores, excluidos = kits_vazlo.filtrar_kits_con_datos(kits, datos_piezas, a_mx)
+    if not kits:
+        raise HTTPException(status_code=400, detail=(
+            "Ningún kit tiene costo (Precio) y stock (Existencias) en todas sus piezas. "
+            "Llena esas columnas en la primera pestaña del master VAZLO: el precio del kit es la "
+            "suma del costo de sus piezas y su cantidad sale de la pieza con menos stock."))
     fotos, resumen_fotos = {}, None
     if imagenes_vazlo:
         skus = {f["sku"] for f in filas_master}
         galerias, resumen_fotos = _leer_fotos_vazlo_skus(imagenes_vazlo, skus | set(a_mx))
         fotos = kits_vazlo.fotos_por_pieza(galerias, skus, a_mx)
-    return filas_master, descartadas, kits, aplica, fotos, resumen_fotos
+    return filas_master, descartadas, kits, aplica, fotos, resumen_fotos, valores, excluidos
+
+
+def _errores_kits_sin_datos(excluidos):
+    """Una fila por pieza que impide crear kits (lo que Gaby tiene que corregir)."""
+    por_pieza = {}
+    for _, sku, motivo in excluidos:
+        motivo_previo, n = por_pieza.get(sku, (motivo, 0))
+        por_pieza[sku] = (motivo_previo, n + 1)
+    return [{"fila": None, "clave": sku, "armadora": "", "modelo": "", "anio": "", "inicio": "",
+             "fin": "", "motivo": f"{motivo}: no se crean {n} kit{'s' if n != 1 else ''} con esta pieza"}
+            for sku, (motivo, n) in sorted(por_pieza.items(), key=lambda kv: (-kv[1][1], kv[0]))]
 
 
 def _leer_fotos_vazlo_skus(archivo: UploadFile, skus):
@@ -238,12 +260,13 @@ def _cruce_publicadas(filas, ruta_pub):
 def _analizar_kits_vazlo(perfil, ruta_cat, ruta_pub, imagenes_vazlo):
     """Sólo cuenta. 🔴 No escribe en la BD: los códigos nuevos se muestran provisionales y
     se registran hasta generar la plantilla."""
-    filas_master, descartadas, kits, aplica, fotos, resumen_fotos = _preparar_kits_vazlo(
+    filas_master, descartadas, kits, aplica, fotos, resumen_fotos, valores, excluidos = _preparar_kits_vazlo(
         ruta_cat, imagenes_vazlo)
     with get_db() as conn:
         codigos = kits_vazlo.codigos_provisionales(conn, kits)
         nuevos = len({kits_vazlo.firma(k) for k in kits} - set(kits_vazlo.codigos_existentes(conn)))
-    res = kits_vazlo.filas_publicacion(kits, aplica, codigos, fotos)
+    res = kits_vazlo.filas_publicacion(kits, aplica, codigos, fotos, valores=valores)
+    errores = _errores_kits_sin_datos(excluidos)
     pendientes, existentes, dedup = _cruce_publicadas(res.filas, ruta_pub)
     faltantes_por_linea = Counter(f.linea for f in pendientes)
     por_linea = []
@@ -259,31 +282,34 @@ def _analizar_kits_vazlo(perfil, ruta_cat, ruta_pub, imagenes_vazlo):
         "filas_master": len(filas_master) + descartadas, "total_catalogo": len(kits),
         "sku_unicos": len(kits), "compatibilidades_validas": len(res.filas) + len(res.titulos_por_corregir),
         "compatibilidades_invalidas": descartadas, "duplicados_descartados": 0,
-        "precio_presente": False, "sku_sin_precio": 0, "sku_precio_inconsistente": 0,
+        "precio_presente": True, "sku_sin_precio": 0, "sku_precio_inconsistente": 0,
         "variantes_estimadas": len(res.filas), "variantes_existentes": existentes,
         "variantes_faltantes": len(pendientes), "variantes_deduplicadas": res.deduplicadas + dedup,
         "variantes_excluidas": len(res.titulos_por_corregir), "publicaciones_estimadas": len(pendientes),
         "ya_publicadas": existentes, "faltantes": len(pendientes), "aplicaciones_truncadas": 0,
-        "envio_pendiente": envio_pendiente(), "errores_total": 0, "errores": [],
+        "envio_pendiente": envio_pendiente(), "errores_total": len(errores), "errores": errores[:200],
         "por_linea": por_linea, "por_sistema": [],
         "kits": {"total": len(kits), "por_revisar": sum(1 for _, alt in kits.values() if alt),
                  "publicaciones_por_revisar": len(res.por_revisar),
                  "titulos_por_corregir": len(res.titulos_por_corregir),
                  "piezas_distintas": len(piezas), "codigos_nuevos": nuevos,
+                 "excluidos_sin_datos": len(excluidos), "piezas_sin_datos": len(errores),
                  **kits_vazlo.resumen_fotos(kits, fotos)},
         **({"fotos": {**resumen_fotos, "minimo_pixeles": perfil.minimo_pixeles_imagenes}}
            if resumen_fotos is not None else {}),
     }
 
 
-def _generar_kits_vazlo(ruta_cat, ruta_pub, imagenes_vazlo, lineas, descripcion_base, categoria_ml):
+def _generar_kits_vazlo(ruta_cat, ruta_pub, imagenes_vazlo, lineas, descripcion_base, categoria_ml,
+                        params_precio=None):
     """Asigna los KVZ permanentes, carga kit -> piezas al Módulo 1 y arma las filas.
 
     🔴 La carga al Módulo 1 NO es accesoria (a diferencia del historial): un kit publicado
     sin sus piezas en kit_componentes deja sus facturas sin cruzar. Si falla, la descarga
     falla con un mensaje claro.
     """
-    _, _, kits, aplica, fotos, resumen_fotos = _preparar_kits_vazlo(ruta_cat, imagenes_vazlo)
+    _, _, kits, aplica, fotos, resumen_fotos, valores, _ = _preparar_kits_vazlo(ruta_cat, imagenes_vazlo)
+    params_precio = params_precio or ParametrosPrecio()
     elegidas = None
     if lineas.strip():
         try:
@@ -303,12 +329,14 @@ def _generar_kits_vazlo(ruta_cat, ruta_pub, imagenes_vazlo, lineas, descripcion_
             "No pude registrar los códigos de los kits ni sus piezas para el Módulo 1, así que "
             "no generé la plantilla (sin esas piezas las facturas de VAZLO no cruzarían). "
             "Intenta de nuevo; si se repite, avísale a soporte."))
-    res = kits_vazlo.filas_publicacion(kits, aplica, codigos, fotos, elegidas or None, descripcion_base)
+    res = kits_vazlo.filas_publicacion(kits, aplica, codigos, fotos, elegidas or None, descripcion_base,
+                                       valores=valores, params_precio=params_precio)
     filas, _, _ = _cruce_publicadas(res.filas, ruta_pub)
     if not filas and not res.titulos_por_corregir and not res.por_revisar:
         raise HTTPException(status_code=400, detail="No quedaron kits por publicar con esos filtros.")
     config = ConfiguracionProveedor(codigo_bodega="VAZLO", descripcion_base=descripcion_base,
-                                    marca=kits_vazlo.MARCA_KITS, categoria_ml=categoria_ml)
+                                    marca=kits_vazlo.MARCA_KITS, categoria_ml=categoria_ml,
+                                    params_precio=params_precio)
     # Pestaña «Componentes de kits»: sólo los kits que quedaron en alguna hoja del archivo.
     ubicaciones = {}
     for hoja, skus in (("Publicaciones", (f.sku for f in filas)),
@@ -794,7 +822,8 @@ def generar(
         if _es_kits_vazlo(perfil, tipo_vazlo):
             filas, titulos_por_corregir, kits_por_revisar, resumen_fotos, config, componentes_kits = _generar_kits_vazlo(
                 ruta_cat, ruta_pub if solo_faltantes else None, imagenes_vazlo, lineas, descripcion_base,
-                categoria_ml)
+                categoria_ml, ParametrosPrecio(iva=iva, utilidad=utilidad, comision_ml=comision_ml,
+                                               envio_default=envio))
         else:
             lectura = _leer_o_400(ruta_cat, perfil)
             if perfil.codigo_bodega == "AG": _validar_tipo_ag(lectura, tipo_ag)
