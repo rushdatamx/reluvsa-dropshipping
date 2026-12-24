@@ -142,7 +142,7 @@ try:
 
     # --- 4. Excel -----------------------------------------------------------------------
     enc, filas = excel(**hoy)
-    check(list(enc) == router_dev.COLUMNAS_EXCEL and len(enc) == 26, "encabezados (26)")
+    check(list(enc) == router_dev.COLUMNAS_EXCEL and len(enc) == 28, "encabezados (28)")
     check(enc.index("Fecha de revisión") == enc.index("Revisión") + 1
           and enc.index("Revisado por") == enc.index("Revisión") + 2, "van junto a Revisión")
     check(sorted(f["Reclamo / envío"] for f in filas) == ["H1", "H2", "SE"], "el Excel respeta el rango")

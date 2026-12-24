@@ -4,7 +4,7 @@ import { detalleDevolucion, exportarDevolucionesExcel, listarDevoluciones } from
 import DetalleDevolucion from '../components/devoluciones/DetalleDevolucion';
 import PestanasDevoluciones from '../components/devoluciones/PestanasDevoluciones';
 import useArrastreTabla from '../components/devoluciones/useArrastreTabla';
-import { Completa, MEDIACION_POR, ResumenPlazo, SinDevolucion, destino, esEnvio, estadoDevolucion, estadosLogisticos, fecha, iniciador, logistica, mostrar, reabridor, tipoCaso } from '../components/devoluciones/formato';
+import { Completa, MEDIACION_POR, OPCION_NUESTRAS, ResumenPlazo, SinDevolucion, destino, esEnvio, estadoDevolucion, estadosLogisticos, fecha, iniciador, logistica, mediacionNuestra, mostrar, reabridor, tipoCaso } from '../components/devoluciones/formato';
 
 const hoyMonterrey = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Monterrey' }).format(new Date());
 const fechaCorta = (iso) => { const [a, m, d] = iso.split('-'); return `${d}/${m}/${a}`; };
@@ -91,6 +91,7 @@ export default function Devoluciones() {
   const tarjetas = [
     ['Total', resumen.total, {}, null],
     ['En mediación', resumen.mediacion, { mediacion: 'true' }, null],
+    ['Mediaciones nuestras', resumen.mediacion_nuestra, { mediacion: 'vendedor' }, 'Detectadas por ML o marcadas'],
     ['Revisadas', resumen.revisadas, { revision: 'revisado' }, `${resumen.completas ?? 0} completadas`],
     ['Sin revisar', resumen.sin_revisar, { revision: 'sin_revisar' }, null],
     ['Completadas', resumen.completas, { revision: 'completado' }, 'Revisado + foto + comentario'],
@@ -101,7 +102,7 @@ export default function Devoluciones() {
   const itemsFiltrados = data.items;
   const itemsOrdenados = useMemo(() => {
     if (!orden.campo) return itemsFiltrados;
-    const camposFecha = new Set(['vencimiento', 'fecha_albaran']);
+    const camposFecha = new Set(['vencimiento', 'fecha_albaran', 'mediacion_nuestra_fecha']);
     const camposBooleanos = new Set(['mediacion', 'revisado']);
     const collator = new Intl.Collator('es-MX', { numeric: true, sensitivity: 'base' });
     const valor = (item, campo) => {
@@ -136,7 +137,7 @@ export default function Devoluciones() {
     campo,
     direccion: actual.campo === campo
       ? (actual.direccion === 'asc' ? 'desc' : 'asc')
-      : (campo === 'fecha_albaran' ? 'desc' : 'asc'),
+      : (['fecha_albaran', 'mediacion_nuestra_fecha'].includes(campo) ? 'desc' : 'asc'),
   }));
   const encabezado = (texto, campo) => <th key={campo} aria-sort={orden.campo === campo ? (orden.direccion === 'asc' ? 'ascending' : 'descending') : 'none'} className="p-3 whitespace-nowrap sticky top-0 z-10 bg-gray-50 border-b">
     <button type="button" title="Ordenar ascendente / descendente" onClick={() => ordenarPor(campo)} className="inline-flex items-center gap-1 font-semibold hover:text-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded">
@@ -145,7 +146,7 @@ export default function Devoluciones() {
   </th>;
 
   return <div>
-    <PageHeader title="Devoluciones" subtitle="Seguimiento logístico de devoluciones · Casos iniciados desde el 7 de diciembre de 2026" />
+    <PageHeader title="Devoluciones" subtitle="Seguimiento logístico de devoluciones · Casos iniciados desde el 7 de diciembre de 2026, y anteriores con mediación nuestra desde esa fecha" />
     <PestanasDevoluciones />
     {error && <p role="alert" className="mb-4 rounded bg-red-50 text-red-700 p-3">{error}</p>}
     <section className="mb-5 rounded-lg border bg-white p-4">
@@ -156,7 +157,7 @@ export default function Devoluciones() {
         </label>)}
         {filtro('cuenta', 'Cuenta', [['', 'Todas'], ['principal', 'Principal'], ['secundaria', 'Secundaria']])}
       </div>
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
         {tarjetas.map(([titulo, valor, cambios, nota]) => <button key={titulo} type="button"
           onClick={() => setFiltros({ ...filtros, ...BASE_TARJETA, ...cambios })}
           title="Ver estos casos en la tabla"
@@ -175,7 +176,7 @@ export default function Devoluciones() {
       {filtro('devolucion_fisica', 'Devolución física', [['si', 'Sí (devoluciones reales)'], ['no', 'Sin devolución física'], ['todas', 'Todas']])}
       {filtro('tipo', 'Tipo', [['', 'Todos'], ['reclamo', 'Reclamo'], ['no_entregado', 'No entregado']])}
       {filtro('almacen', 'Almacén', [['', 'Todos'], ...almacenes.map((a) => [a, a])])}
-      {filtro('mediacion', 'Mediación', [['', 'Todas'], ['true', 'Con mediación'], ['false', 'Sin mediación'], ['cliente', 'Abierta por el cliente'], ['vendedor', 'Abierta o reabierta por RELUVSA/NEREUS'], ['mercado_libre', 'Abierta por Mercado Libre']])}
+      {filtro('mediacion', 'Mediación', [['', 'Todas'], ['true', 'Con mediación'], ['false', 'Sin mediación'], ['cliente', 'Abierta por el cliente'], OPCION_NUESTRAS, ['mercado_libre', 'Abierta por Mercado Libre']])}
       {filtro('revision', 'Revisión', [['', 'Todos'], ['sin_revisar', 'Sin revisar'], ['revisado', 'Revisado (todos)'], ['revisado_incompleto', 'Revisado, falta foto o comentario'], ['completado', 'Completado']])}
       {filtro('vencimiento', 'Vencimiento', [['', 'Todos'], ['24', 'Próximas 24 horas'], ['48', 'Próximas 48 horas'], ['72', 'Próximas 72 horas'], ['vencido', 'Vencidos'], ['sin_fecha', 'Sin fecha informada']])}
       <div className="flex flex-wrap items-center gap-2 text-sm text-gray-600">
@@ -202,7 +203,7 @@ export default function Devoluciones() {
     <div ref={tablaRef} onMouseDown={iniciarArrastre} onClickCapture={anularClicTrasArrastre}
       className={`overflow-auto max-h-[75vh] bg-white rounded-lg border select-none ${arrastrando ? 'cursor-grabbing' : 'cursor-grab'}`}>
       <table className="min-w-full text-sm"><thead className="bg-gray-50 text-left"><tr>
-        {encabezado('Tipo', 'origen')}{encabezado('Cuenta', 'cuenta_ml')}{encabezado('Venta', 'numero_venta')}{encabezado('SKU', 'sku')}{encabezado('Fecha de vencimiento', 'vencimiento')}{encabezado('Albarán', 'albaran')}{encabezado('Fecha albarán', 'fecha_albaran')}{encabezado('Estado logístico', 'estado_logistico')}{encabezado('Reclamo', 'estado_ml')}{encabezado('Devolución', 'estado_devolucion')}{encabezado('Mediación', 'mediacion')}{encabezado('Mediación iniciada por', 'mediacion_iniciada_por')}{encabezado('Reabierta por', 'mediacion_reabierta_por')}{encabezado('Revisión', 'revisado')}{encabezado('Completa', 'completa')}
+        {encabezado('Tipo', 'origen')}{encabezado('Cuenta', 'cuenta_ml')}{encabezado('Venta', 'numero_venta')}{encabezado('SKU', 'sku')}{encabezado('Fecha de vencimiento', 'vencimiento')}{encabezado('Albarán', 'albaran')}{encabezado('Fecha albarán', 'fecha_albaran')}{encabezado('Estado logístico', 'estado_logistico')}{encabezado('Reclamo', 'estado_ml')}{encabezado('Devolución', 'estado_devolucion')}{encabezado('Mediación', 'mediacion')}{encabezado('Mediación iniciada por', 'mediacion_iniciada_por')}{encabezado('Reabierta por', 'mediacion_reabierta_por')}{encabezado('Mediación nuestra', 'mediacion_nuestra_fecha')}{encabezado('Revisión', 'revisado')}{encabezado('Completa', 'completa')}
       </tr></thead><tbody>{itemsOrdenados.map((item) => <tr key={`${item.cuenta_ml}-${item.claim_id}`} className={`border-t hover:bg-gray-50 ${arrastrando ? '' : 'cursor-pointer'}`} onClick={() => abrir(item)}>
         <td className="p-3 whitespace-nowrap"><span className={esEnvio(item) ? 'text-amber-800 font-medium' : ''}>{tipoCaso(item)}</span><SinDevolucion item={item} /></td>
         <td className="p-3">{item.cuenta_ml === 'principal' ? 'Principal' : 'Secundaria'}</td>
@@ -213,7 +214,10 @@ export default function Devoluciones() {
           {(item.envios || []).filter(e => e.estado_logistico === 'entregado').map((e, idx) => <span key={idx} className="block text-xs text-gray-600">Entregado a {destino(e.destino)}</span>)}
           <span className="block text-xs text-gray-500">Consulta: {item.logistica_consultada_en ? fecha(item.logistica_consultada_en) : 'Pendiente'}</span></td>
         <td className="p-3">{esEnvio(item) ? 'No aplica' : mostrar(item.estado_ml)}</td><td className="p-3">{mostrar(estadoDevolucion(item))}</td>
-        <td className="p-3">{esEnvio(item) ? 'No aplica' : item.mediacion ? 'Con mediación' : 'Sin mediación'}</td><td className="p-3">{iniciador(item)}</td><td className="p-3">{reabridor(item)}</td><td className="p-3">{item.revisado ? 'Revisado' : 'Sin revisar'}</td><td className="p-3 whitespace-nowrap"><Completa item={item} /></td>
+        <td className="p-3">{esEnvio(item) ? 'No aplica' : item.mediacion ? 'Con mediación' : 'Sin mediación'}</td><td className="p-3">{iniciador(item)}</td><td className="p-3">{reabridor(item)}</td>
+        <td className="p-3">{item.mediacion_nuestra ? <><span className="whitespace-nowrap font-medium">{fecha(item.mediacion_nuestra_fecha)}</span>
+          <span className="block text-xs text-gray-600">{mediacionNuestra(item)}</span>
+          <span className="block text-xs text-gray-500">Último movimiento en ML: {fecha(item.actualizado_ml)}</span></> : '—'}</td><td className="p-3">{item.revisado ? 'Revisado' : 'Sin revisar'}</td><td className="p-3 whitespace-nowrap"><Completa item={item} /></td>
       </tr>)}</tbody></table>
       {!itemsFiltrados.length && <p className="p-6 text-gray-500">No hay devoluciones para estos filtros.</p>}
     </div>

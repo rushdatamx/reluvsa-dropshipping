@@ -50,6 +50,10 @@ export const actorMediacion = (item, actor) => actor === 'reluvsa' ? vendedor(it
 export const iniciador = (item) => esEnvio(item) ? 'No aplica' : (actorMediacion(item, item.mediacion_iniciada_por) || (item.mediacion_historial_consultado_en ? '—' : 'No identificado'));
 // Reapertura (etapa recontact): p. ej. RELUVSA/NEREUS reporta la pieza devuelta.
 export const reabridor = (item) => esEnvio(item) ? 'No aplica' : (actorMediacion(item, item.mediacion_reabierta_por) || '—');
+// Mediación NUESTRA (2026-12-24): la abrió o reabrió RELUVSA/NEREUS según ML, o el equipo la
+// marcó con el botón «Mediación». La decide el backend; aquí sólo la etiqueta.
+export const mediacionNuestra = (item) => ({ ml: 'Detectada por Mercado Libre', manual: 'Marcada por el equipo', ambas: 'Detectada por Mercado Libre y marcada por el equipo' }[item.mediacion_nuestra_origen] || null);
+export const OPCION_NUESTRAS = ['vendedor', 'Nuestras (RELUVSA/NEREUS o marcadas)'];
 // El selector "Mediación" combina dos parámetros del backend: mediacion (con/sin) y mediacion_por (quién).
 export const MEDIACION_POR = new Set(['cliente', 'vendedor', 'mercado_libre']);
 

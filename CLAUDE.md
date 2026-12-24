@@ -564,6 +564,10 @@ Convenciones:
 ### 📍 PRÓXIMA SESIÓN: en qué está el proyecto
 
 - **Devoluciones** — 📘 **antes de cualquier cambio leer `docs/devoluciones.md`** (guía interna).
+  ⭐ **2026-12-24 — Botón «Mediación» y mediaciones nuestras:** marca manual junto a Revisado +
+  lo que ML detecta como abierto o reabierto por RELUVSA/NEREUS; tarjeta, columna, filtro y Excel
+  (28). 🔴 La marca vive en `mediacion_marcada`, nunca en `mediacion` (la sync la reescribe). Un
+  caso anterior al 7-dic se muestra si nuestra mediación es posterior. Ver `docs/devoluciones.md` §5j.
   ⭐ **2026-12-22 — Fecha de revisión:** filtro «Revisado desde/hasta» + botón Hoy (día en hora
   de Monterrey del último cambio de Revisado, exige Revisado ✓), tarjeta «Revisadas hoy» y
   columnas «Fecha de revisión» / «Revisado por» en el Excel (26). Pedido de Gaby para exportar

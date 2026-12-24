@@ -4,7 +4,7 @@ import { descargarEvidenciaDevolucion, detalleDevolucion, exportarDevolucionesCo
 import DetalleDevolucion from '../components/devoluciones/DetalleDevolucion';
 import PestanasDevoluciones from '../components/devoluciones/PestanasDevoluciones';
 import useArrastreTabla from '../components/devoluciones/useArrastreTabla';
-import { Completa, MEDIACION_POR, esEnvio, fecha, iniciador, logistica, mostrar, reabridor, tipoCaso, vendedor } from '../components/devoluciones/formato';
+import { Completa, MEDIACION_POR, OPCION_NUESTRAS, esEnvio, fecha, iniciador, logistica, mostrar, reabridor, tipoCaso, vendedor } from '../components/devoluciones/formato';
 
 // Subsección «Con fotos» (2026-12-16): entra AUTOMÁTICAMENTE todo caso con al menos una
 // foto JPG/PNG activa subida desde el 16-dic. Universo propio: sin el corte de casos del
@@ -123,7 +123,7 @@ export default function DevolucionesConFotos() {
       {filtro('tipo', 'Tipo', [['', 'Todos'], ['reclamo', 'Reclamo'], ['no_entregado', 'No entregado']])}
       {filtro('motivo', 'Incidencia', [['', 'Todas'], ...(data.motivos || []).map((m) => [m, m])])}
       {filtro('almacen', 'Almacén', [['', 'Todos'], ...(data.almacenes || []).map((a) => [a, a])])}
-      {filtro('mediacion', 'Mediación', [['', 'Todas'], ['true', 'Con mediación'], ['false', 'Sin mediación'], ['cliente', 'Abierta por el cliente'], ['vendedor', 'Abierta o reabierta por RELUVSA/NEREUS'], ['mercado_libre', 'Abierta por Mercado Libre']])}
+      {filtro('mediacion', 'Mediación', [['', 'Todas'], ['true', 'Con mediación'], ['false', 'Sin mediación'], ['cliente', 'Abierta por el cliente'], OPCION_NUESTRAS, ['mercado_libre', 'Abierta por Mercado Libre']])}
       {filtro('revisado', 'Revisado', [['', 'Todos'], ['true', 'Revisado'], ['false', 'Sin revisar']])}
       {filtro('completa', 'Completa', [['', 'Todas'], ['si', 'Completas'], ['no', 'Incompletas']])}
       {[['foto_desde', 'Foto desde'], ['foto_hasta', 'Foto hasta']].map(([key, label]) => <label key={key} className="text-sm text-gray-600">{label}

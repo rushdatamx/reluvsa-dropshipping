@@ -674,6 +674,7 @@ def init_database():
         _migrar_columna_albaran(cursor)
         _migrar_columnas_mediacion(cursor)
         _migrar_comentario_y_anulacion_devoluciones(cursor)
+        _migrar_marca_mediacion_devoluciones(cursor)
         _migrar_columna_logistica_devoluciones(cursor)
         _migrar_columnas_envio_no_entregado(cursor)
         _migrar_columnas_vencimiento_devoluciones(cursor)
@@ -969,6 +970,17 @@ def _migrar_columnas_mediacion(cursor):
     # Reapertura (etapa recontact, 2026-12-16): quién la reabrió, cuándo y el código de motivo.
     for nombre in ("mediacion_iniciada_por", "mediacion_fecha_apertura", "mediacion_historial_consultado_en",
                    "mediacion_reabierta_por", "mediacion_fecha_reapertura", "mediacion_motivo_reapertura"):
+        if nombre not in cols:
+            cursor.execute(f"ALTER TABLE ml_devoluciones ADD COLUMN {nombre} TEXT")
+
+
+def _migrar_marca_mediacion_devoluciones(cursor):
+    """Botón «Mediación» (2026-12-24): marca MANUAL del equipo. 🔴 No es la columna
+    `mediacion`, que la sincronización reescribe con lo que dice ML."""
+    cols = {r[1] for r in cursor.execute("PRAGMA table_info(ml_devoluciones)")}
+    if "mediacion_marcada" not in cols:
+        cursor.execute("ALTER TABLE ml_devoluciones ADD COLUMN mediacion_marcada INTEGER NOT NULL DEFAULT 0")
+    for nombre in ("mediacion_marcada_usuario", "mediacion_marcada_fecha"):
         if nombre not in cols:
             cursor.execute(f"ALTER TABLE ml_devoluciones ADD COLUMN {nombre} TEXT")
 

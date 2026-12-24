@@ -33,6 +33,11 @@ INICIO_VISIBLE = datetime(2026, 12, 7, 6, 0, tzinfo=timezone.utc)
 
 
 def _desde_corte(item):
+    # Excepción (decisión de Mario, 2026-12-24): un caso anterior se muestra si NUESTRA
+    # mediación (detectada por ML o marcada) es del corte en adelante.
+    nuestra = _parse_utc(item.get("mediacion_nuestra_fecha"))
+    if nuestra is not None and nuestra >= INICIO_VISIBLE:
+        return True
     if not item.get("creado_ml"):
         return True  # ante la duda se MUESTRA (en prod no hay ninguno sin fecha, 2026-12-08)
     try:
@@ -51,6 +56,7 @@ TIPOS_FOTO = ("image/jpeg", "image/png")
 class Seguimiento(BaseModel):
     revisado: Optional[bool] = None
     comentario: Optional[str] = None
+    mediacion_marcada: Optional[bool] = None
 
     class Config:
         extra = "forbid"
@@ -77,6 +83,25 @@ def estado_completa(item):
     if not (item.get("comentario") or "").strip():
         faltantes.append("comentario")
     return {"completa": not faltantes, "faltantes": faltantes}
+
+
+def mediacion_nuestra(item):
+    """Mediación NUESTRA (pedido de Gaby, 2026-12-24) = ML dice que la abrió o reabrió el
+    vendedor de la cuenta, O el equipo la marcó con el botón «Mediación». Se calcula al
+    servir. La marca no altera los datos de ML, y quitarla no quita lo que ML detectó.
+    Fecha: la más reciente de ML; si no hay, la de la marca. No entregado no tiene reclamo."""
+    if item.get("origen") == "envio":
+        return {"mediacion_nuestra": False, "mediacion_nuestra_origen": None, "mediacion_nuestra_fecha": None}
+    nuestras = [fecha for actor, fecha in (
+        (item.get("mediacion_iniciada_por"), item.get("mediacion_fecha_apertura")),
+        (item.get("mediacion_reabierta_por"), item.get("mediacion_fecha_reapertura"))) if actor == "reluvsa"]
+    marcada = bool(item.get("mediacion_marcada"))
+    origen = "ambas" if nuestras and marcada else "ml" if nuestras else "manual" if marcada else None
+    fecha = max((f for f in nuestras if _parse_utc(f)), key=_parse_utc, default=None)
+    if fecha is None and marcada:
+        fecha = item.get("mediacion_marcada_fecha")
+    return {"mediacion_nuestra": origen is not None, "mediacion_nuestra_origen": origen,
+            "mediacion_nuestra_fecha": fecha}
 
 
 def _caso(conn, cuenta, claim_id):
@@ -124,6 +149,8 @@ def _caso(conn, cuenta, claim_id):
     raw_envio = item.pop("raw_envio", None)
     item.pop("raw_detail", None)
     item.update(estado_completa(item))
+    item["mediacion_marcada"] = bool(item.get("mediacion_marcada"))
+    item.update(mediacion_nuestra(item))
     item.update(calcular_vencimiento(item.get("origen"), item.get("estado_ml"), item.get("fecha_limite"),
                                      item.get("vencimiento_responsable"), item.get("retorno_entregado_en")))
     if es_envio:
@@ -152,11 +179,12 @@ def _coincide_estado_logistico(item, estado):
 
 
 def _coincide_mediacion_por(item, quien):
-    """vendedor = RELUVSA/NEREUS la abrió O la reabrió; cliente y ML, quien la abrió."""
+    """vendedor = mediación nuestra (RELUVSA/NEREUS la abrió o reabrió, o el equipo la
+    marcó); cliente y ML, quien la abrió."""
     if quien is None:
         return True
     if quien == "vendedor":
-        return "reluvsa" in (item.get("mediacion_iniciada_por"), item.get("mediacion_reabierta_por"))
+        return item["mediacion_nuestra"]
     return item.get("mediacion_iniciada_por") == quien
 
 
@@ -230,6 +258,7 @@ def _resumen(items, revisado_desde=None, revisado_hasta=None):
         revisado_desde = revisado_hasta = _hoy_monterrey()
     return {"total": len(items),
             "mediacion": sum(bool(i["mediacion"]) for i in items),
+            "mediacion_nuestra": sum(i["mediacion_nuestra"] for i in items),
             "revisadas": sum(bool(i["revisado"]) for i in items),
             "sin_revisar": sum(not i["revisado"] for i in items),
             "completas": sum(bool(i["completa"]) for i in items),
@@ -328,6 +357,10 @@ def _actor_mediacion(item, actor):
     if actor == "reluvsa":
         return _VENDEDOR.get(item.get("cuenta_ml"), "Vendedor")
     return _INICIADOR.get(actor, "No identificado")
+
+
+_MEDIACION_NUESTRA = {"ml": "Detectada por Mercado Libre", "manual": "Marcada por el equipo",
+                      "ambas": "Detectada por Mercado Libre y marcada por el equipo"}
 _SUBESTADOS = {"returned": "Devuelto al remitente", "returning_to_sender": "En regreso al remitente",
                "returned_to_hub": "En regreso (en centro de distribución)",
                "returning_to_hub": "En regreso al centro de distribución", "to_be_returned": "Por devolver",
@@ -338,7 +371,8 @@ _SUBESTADOS = {"returned": "Devuelto al remitente", "returning_to_sender": "En r
 COLUMNAS_EXCEL = ["Tipo", "Cuenta", "Venta", "Reclamo / envío", "SKU", "Almacén", "Fecha de vencimiento",
                   "Plazo", "Quién debe actuar", "Albarán", "Fecha albarán", "Estado logístico",
                   "Estado del reclamo", "Devolución", "Mediación", "Mediación iniciada por",
-                  "Mediación reabierta por", "Revisión", "Fecha de revisión", "Revisado por",
+                  "Mediación reabierta por", "Mediación nuestra", "Fecha mediación nuestra",
+                  "Revisión", "Fecha de revisión", "Revisado por",
                   "Comentario", "Completa",
                   "Unidades reclamadas", "Motivo", "Devolución física", "Fecha de solicitud"]
 
@@ -413,6 +447,8 @@ def _fila_excel(item, ahora):
         "No aplica" if es_envio else _actor_mediacion(item, item.get("mediacion_iniciada_por")),
         "No aplica" if es_envio else (_actor_mediacion(item, item["mediacion_reabierta_por"])
                                       if item.get("mediacion_reabierta_por") else None),
+        "No aplica" if es_envio else _MEDIACION_NUESTRA.get(item.get("mediacion_nuestra_origen"), "No"),
+        _fecha_local(item.get("mediacion_nuestra_fecha")),
         "Revisado" if item.get("revisado") else "Sin revisar",
         _fecha_revision_local(item) if item.get("revisado") else None,
         item.get("seguimiento_usuario") if item.get("revisado") else None,
@@ -456,10 +492,10 @@ def exportar_excel(cuenta: Optional[str] = None, almacen: Optional[str] = None,
     for item in datos["items"]:
         hoja.append(_fila_excel(item, ahora))
     # Columnas de fecha por NOMBRE (con letras fijas se recorren al agregar columnas).
-    for nombre in ("Fecha de vencimiento", "Fecha de revisión", "Fecha de solicitud"):
+    for nombre in ("Fecha de vencimiento", "Fecha mediación nuestra", "Fecha de revisión", "Fecha de solicitud"):
         for celda in hoja[get_column_letter(COLUMNAS_EXCEL.index(nombre) + 1)][1:]:
             celda.number_format = "dd/mm/yyyy hh:mm"
-    anchos = [13, 11, 20, 16, 18, 18, 18, 22, 24, 14, 14, 30, 16, 20, 15, 20, 20, 12, 18, 26, 40, 30, 10, 34, 40, 18]
+    anchos = [13, 11, 20, 16, 18, 18, 18, 22, 24, 14, 14, 30, 16, 20, 15, 20, 20, 26, 22, 12, 18, 26, 40, 30, 10, 34, 40, 18]
     for i, ancho in enumerate(anchos, start=1):
         hoja.column_dimensions[get_column_letter(i)].width = ancho
     hoja.freeze_panes = "A2"
@@ -664,7 +700,7 @@ def detalle(cuenta: str, claim_id: str):
 
 @router.patch("/{cuenta}/{claim_id}")
 def seguimiento(cuenta: str, claim_id: str, payload: Seguimiento, user: UserInfo = Depends(require_admin)):
-    if payload.revisado is None and payload.comentario is None:
+    if payload.revisado is None and payload.comentario is None and payload.mediacion_marcada is None:
         raise HTTPException(400, "Indica una marca o un comentario para actualizar")
     comentario = None
     if payload.comentario is not None:
@@ -673,7 +709,14 @@ def seguimiento(cuenta: str, claim_id: str, payload: Seguimiento, user: UserInfo
             raise HTTPException(400, f"El comentario admite máximo {MAX_COMENTARIO} caracteres")
     ahora = datetime.now(timezone.utc).isoformat()
     with get_db() as conn:
-        _caso(conn, cuenta, claim_id)
+        actual = _caso(conn, cuenta, claim_id)
+        if payload.mediacion_marcada is not None:
+            if actual.get("origen") == "envio":
+                raise HTTPException(400, "Un caso No entregado no tiene reclamo: la mediación no aplica")
+            # Marca interna: NO abre nada en Mercado Libre.
+            conn.execute("""UPDATE ml_devoluciones SET mediacion_marcada=?, mediacion_marcada_usuario=?,
+                mediacion_marcada_fecha=? WHERE cuenta_ml=? AND claim_id=?""",
+                (int(payload.mediacion_marcada), user.email, ahora, cuenta, claim_id))
         if payload.revisado is not None:
             conn.execute("""UPDATE ml_devoluciones SET revisado=?, seguimiento_usuario=?, seguimiento_fecha=?
                 WHERE cuenta_ml=? AND claim_id=?""",

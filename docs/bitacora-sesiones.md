@@ -3964,3 +3964,20 @@ falla, el concepto queda pendiente y visible.
   precio de prueba + stock de noviembre: 11,136 kits / 927 no creados / 373 piezas sin datos;
   pico ~345 MB. Producción (sólo lectura): 1,519 códigos KVZ ya registrados, así que los nuevos
   siguen en `MAX + 1`.
+
+## 2026-12-24 — Devoluciones: botón «Mediación» y mediaciones nuestras
+
+- **Pedido de Gaby:** el botón «Mediación», para saber los casos que ella abre y darles
+  seguimiento (venta 2000016558486009, reclamo 5637213131).
+- **Diagnóstico (prod, sólo lectura):** el portal ya sabía que RELUVSA reabrió ese caso el 24-dic
+  9:54, pero sólo se veía con un filtro del selector y el default «En camino» lo escondía. El
+  botón manual original se quitó el 16-oct (88f292c). 26 casos nuestros en la historia, todos
+  `closed`; 4 desde el 7-dic, 2 de ellos ocultos por el corte.
+- **Decisiones de Mario:** manual + automático; mostrar los anteriores al corte si nuestra
+  mediación es del 7-dic en adelante.
+- **Cambio:** columnas `mediacion_marcada*`, `mediacion_nuestra()`, excepción en `_desde_corte`,
+  `mediacion_por=vendedor` incluye las marcadas, tarjeta, columna, botón y 2 columnas del Excel
+  (28). Sin cambios en `ml_client` ni en la sync. Contrato en `docs/devoluciones.md` §5j.
+- **Pruebas:** `test_devoluciones_mediacion_nuestra.py` 29/29 (nueva); las demás suites de
+  Devoluciones y de la cola en verde; build OK; botón, tarjeta y columna revisados en Chrome
+  headless local con datos ficticios.

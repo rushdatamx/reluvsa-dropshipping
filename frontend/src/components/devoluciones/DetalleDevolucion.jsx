@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { actualizarDevolucion, anularEvidenciaDevolucion, descargarEvidenciaDevolucion, detalleDevolucion, subirEvidenciaDevolucion } from '../../services/api';
-import { Completa, ResumenPlazo, SinDevolucion, destino, esEnvio, estadoDevolucion, fecha, iniciador, logistica, mostrar, reabridor, subestados } from './formato';
+import { Completa, ResumenPlazo, SinDevolucion, destino, esEnvio, estadoDevolucion, fecha, iniciador, logistica, mediacionNuestra, mostrar, reabridor, subestados } from './formato';
 
 // Panel lateral de detalle de una devolución. Lo comparten la lista principal y la
 // subsección «Con fotos»: onCambio() recarga la lista que lo abrió.
@@ -116,7 +116,16 @@ export default function DetalleDevolucion({ detalle, setDetalle, onCambio, setEr
         </div>
         <div className="flex gap-3 mb-2">
           <button disabled={saving} onClick={() => marcar('revisado', !detalle.revisado)} className="border rounded px-3 py-2 text-sm">{detalle.revisado ? 'Revisado ✓' : 'Sin revisar'}</button>
+          {!esEnvio(detalle) && <button disabled={saving} aria-pressed={detalle.mediacion_marcada} onClick={() => marcar('mediacion_marcada', !detalle.mediacion_marcada)}
+            title="Marca interna para dar seguimiento. No abre la mediación en Mercado Libre."
+            className={`border rounded px-3 py-2 text-sm ${detalle.mediacion_marcada ? 'border-reluvsa-black bg-[#FFFBE0] font-medium' : ''}`}>{detalle.mediacion_marcada ? 'Mediación ✓' : 'Mediación'}</button>}
         </div>
+        {!esEnvio(detalle) && <p className="text-xs text-gray-600 mb-2">
+          {detalle.mediacion_nuestra
+            ? `Mediación nuestra: ${mediacionNuestra(detalle)} · ${fecha(detalle.mediacion_nuestra_fecha)} · Último movimiento en ML: ${fecha(detalle.actualizado_ml)}`
+            : 'Usa «Mediación» para marcar los casos en los que abriste mediación.'}
+          {detalle.mediacion_marcada && ` · Marcada por ${detalle.mediacion_marcada_usuario} · ${fecha(detalle.mediacion_marcada_fecha)}`}
+          <span className="block text-gray-500">La marca es interna: no abre la mediación en Mercado Libre.</span></p>}
         <p className="text-xs text-gray-500 mb-6">Mediación: {esEnvio(detalle) ? 'No aplica (sin reclamo)' : detalle.mediacion ? 'Con mediación (estado derivado de Mercado Libre)' : 'Sin mediación (estado derivado de Mercado Libre)'}. Último cambio interno: {detalle.seguimiento_usuario || 'Sin cambios'} · {fecha(detalle.seguimiento_fecha)}.</p>
         <h3 className="font-semibold mb-2">Evidencia</h3>
         <p className="text-xs text-gray-500 mb-2">JPG, PNG o PDF · máximo 10 MB cada uno · 10 archivos activos por caso · Sólo JPG/PNG cuentan como foto. Un archivo subido por error se anula (no se borra).</p>
