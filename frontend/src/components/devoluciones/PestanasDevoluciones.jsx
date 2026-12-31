@@ -1,9 +1,11 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
 
-// Subsecciones de Devoluciones: la lista completa y los casos con foto.
+// Subsecciones de Devoluciones: las mediaciones que abrimos nosotros (la principal),
+// la lista completa y los casos con foto.
 const PESTANAS = [
-  { to: '/devoluciones', label: 'Todas las devoluciones', end: true },
+  { to: '/devoluciones', label: 'Mediaciones nuestras', end: true },
+  { to: '/devoluciones/todas', label: 'Todas las devoluciones' },
   { to: '/devoluciones/con-fotos', label: 'Con fotos' },
 ];
 

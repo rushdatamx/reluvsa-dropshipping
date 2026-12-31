@@ -10,6 +10,7 @@ const NAV_ADMIN = [
   { to: '/facturas', label: 'Facturas', icon: FileText },
   { to: '/incidencias', label: 'Incidencias', icon: AlertCircle },
   { to: '/devoluciones', label: 'Devoluciones', icon: RotateCcw, exact: true },
+  { to: '/devoluciones/todas', label: 'Todas', icon: RotateCcw, sub: true },
   { to: '/devoluciones/con-fotos', label: 'Con fotos', icon: Camera, sub: true },
   { to: '/metricas', label: 'Métricas proveedores', icon: BarChart3 },
   { to: '/uploads', label: 'Cargar reportes', icon: Upload },

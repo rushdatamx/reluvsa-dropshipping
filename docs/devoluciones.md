@@ -7,7 +7,7 @@
 >   de producción y hallazgos H1–H6.
 > - `docs/albaranes-logistica-devoluciones.md`: contrato de estados logísticos y filtros.
 >
-> Última revisión: 2026-12-31 (**Fecha de vencimiento = plazo de ML para revisar la pieza**, §5c).
+> Última revisión: 2026-12-31 (**la pestaña principal es «Mediaciones nuestras»**, §5k; **Fecha de vencimiento = plazo de ML para revisar la pieza**, §5c).
 > Antes: 2026-12-24 (**botón «Mediación» y mediaciones nuestras**, §5j).
 > Antes: 2026-12-22 (**fecha de revisión**: filtro, tarjeta y columnas del Excel, §5i).
 > Antes: 2026-12-16 (**conteo del periodo y filtro Revisión**, §5h; subsección «Con fotos», §5g; comentario y estado Completa,
@@ -39,7 +39,7 @@
 | API interna | `backend/routers/devoluciones.py` | `/api/devoluciones` (listar, detalle, revisado, evidencias) |
 | Esquema | `backend/database.py` | Tablas `ml_devoluciones`, `ml_postventa_sin_devolucion`, `ml_devolucion_archivos` y sus migraciones idempotentes |
 | Arranque | `backend/main.py` | `sync_devoluciones.iniciar_scheduler()` |
-| Pantalla | `frontend/src/pages/Devoluciones.jsx` | Lista principal: tabla y filtros |
+| Pantalla | `frontend/src/pages/Devoluciones.jsx` | Lista con tabla y filtros, en dos vistas (prop `vista`): `/devoluciones` = Mediaciones nuestras y `/devoluciones/todas` = lista completa (§5k) |
 | Pantalla | `frontend/src/pages/DevolucionesConFotos.jsx` | Subsección «Con fotos» (§5g): miniaturas, filtros, Excel |
 | Componentes | `frontend/src/components/devoluciones/` | `DetalleDevolucion.jsx` (panel de detalle y evidencias, compartido), `formato.jsx` (etiquetas y helpers), `PestanasDevoluciones.jsx`, `useArrastreTabla.js` |
 | Cliente HTTP | `frontend/src/services/api.js` | `listarDevoluciones`, `detalleDevolucion`, `actualizarDevolucion`, `subirEvidenciaDevolucion`, `descargarEvidenciaDevolucion` |
@@ -361,11 +361,34 @@ existía, pero dentro de un selector y tapada por el default «En camino».
   (decisión de Mario; al implementarlo, 5626173153 y 5623454758). Con «Solicitud desde»
   puesto no salen: ese filtro es por la fecha del reclamo.
 
+## 5k. Pestaña principal: sólo mediaciones nuestras (2026-12-31)
+
+Pedido de Gaby y Michelle: que en Devoluciones aparezcan **solamente las mediaciones creadas por
+RELUVSA / NEREUS**. Mario decidió dejar el resto en otra pestaña, "por si acaso".
+
+- `/devoluciones` = **Mediaciones nuestras** (`vista=nuestras`); `/devoluciones/todas` = la lista de
+  siempre; «Con fotos» no cambió.
+- **Regla = `mediacion_nuestra` (§5j), sin criterio nuevo:** ML dice que la abrió **o reabrió** el
+  vendedor, o el equipo la marcó. Las abiertas por el cliente no entran, aunque hayamos escrito al
+  mediador. 🔴 No quitar las reaperturas: al implementarlo los 6 casos nuestros eran reaperturas y
+  la lista quedaría en 0.
+- `vista=nuestras` recorta el **universo**, antes de tarjetas, almacenes y filtros: tabla, tarjetas
+  y Excel (`mediaciones_nuestras_<fecha>.xlsx`) cuentan lo mismo. El default de la API es `todas`.
+- La pantalla abre esta vista con Estado logístico y Devolución física en «Todos/Todas» (los
+  casos nuestros ya están entregados; «En camino» la dejaría vacía) y oculta los filtros
+  Mediación y Tipo.
+- **Aviso** `otras_por_atender` (`por_vencer`, `vencidos`): casos **fuera** de la vista, sin revisar
+  y con devolución física. Enlaza a `/devoluciones/todas?vencimiento=…`. Existe porque la pieza se
+  revisa **antes** de reabrir la mediación: sin aviso, el plazo se vencería sin que se vea.
+- **ML no filtra por quién abrió** (GET 2026-12-31): `claims/search` ignora `opened_by`, y
+  `players.role` devuelve lo mismo con `complainant` y `respondent`. `stage=recontact` sí filtra.
+  El dato sale del historial de cada caso.
+
 ## 6. API interna (`/api/devoluciones`, `require_admin` en todo el router)
 
 | Método | Ruta | Uso |
 |---|---|---|
-| GET | `/api/devoluciones` | Lista. Filtros: `cuenta`, `almacen`, `mediacion`, `revisado`, `estado_logistico` (default `en_camino`; también `entregado_al_vendedor`, `todos`, `preparacion`, `entregado`, `incidencia`, `cancelado`, `desconocido`), `fecha_desde`/`fecha_hasta` (de solicitud, inclusivas; en No entregado = fecha de no-entrega), `tipo` (`reclamo`/`no_entregado`), `vencimiento` (`hoy`/`por_vencer`/`vencido`, sólo sin revisar, §5c), `devolucion_fisica` (`si` default / `no` / `todas`, §5b), `mediacion_por` (`cliente`/`mercado_libre` = quién abrió; `vendedor` = mediación nuestra: RELUVSA/NEREUS abrió **o reabrió**, o marcada, §5j), `completa` (`si`/`no`, §5f), `revision` (`sin_revisar`/`revisado`/`revisado_incompleto`/`completado`, §5h), `revisado_desde`/`revisado_hasta` (fecha en que se marcó Revisado, Monterrey, §5i). Devuelve `total`, `resumen` (tarjetas del periodo, §5h, más `revisadas_rango`, §5i), `completas`, `ocultos_sin_devolucion` (los que pasan los demás filtros pero quedan fuera por `devolucion_fisica=si`), `almacenes`, `sin_revisar`, `sin_mediacion`, `logistica_consultada_en` e `items` |
+| GET | `/api/devoluciones` | Lista. Filtros: `cuenta`, `almacen`, `mediacion`, `revisado`, `estado_logistico` (default `en_camino`; también `entregado_al_vendedor`, `todos`, `preparacion`, `entregado`, `incidencia`, `cancelado`, `desconocido`), `fecha_desde`/`fecha_hasta` (de solicitud, inclusivas; en No entregado = fecha de no-entrega), `tipo` (`reclamo`/`no_entregado`), `vencimiento` (`hoy`/`por_vencer`/`vencido`, sólo sin revisar, §5c), `devolucion_fisica` (`si` default / `no` / `todas`, §5b), `mediacion_por` (`cliente`/`mercado_libre` = quién abrió; `vendedor` = mediación nuestra: RELUVSA/NEREUS abrió **o reabrió**, o marcada, §5j), `completa` (`si`/`no`, §5f), `revision` (`sin_revisar`/`revisado`/`revisado_incompleto`/`completado`, §5h), `revisado_desde`/`revisado_hasta` (fecha en que se marcó Revisado, Monterrey, §5i), `vista` (`todas` default / `nuestras`, §5k). Devuelve `otras_por_atender` (sólo con `vista=nuestras`), `total`, `resumen` (tarjetas del periodo, §5h, más `revisadas_rango`, §5i), `completas`, `ocultos_sin_devolucion` (los que pasan los demás filtros pero quedan fuera por `devolucion_fisica=si`), `almacenes`, `sin_revisar`, `sin_mediacion`, `logistica_consultada_en` e `items` |
 | GET | `/api/devoluciones/export.xlsx` | Excel con los **mismos filtros y el mismo orden** que el listado (reusa `listar`); 29 columnas (incluye "Plazo del comprador / ML", "Mediación nuestra", "Fecha mediación nuestra", "Mediación reabierta por", "Fecha de revisión", "Revisado por", "Comentario" y "Completa"), sin datos del comprador; fechas en hora de Monterrey. Es `def` (no `async`) |
 | GET | `/api/devoluciones/con-fotos` | Subsección «Con fotos» (§5g). Filtros: `cuenta`, `almacen`, `tipo`, `motivo`, `mediacion`, `mediacion_por`, `revisado`, `completa`, `foto_desde`/`foto_hasta` (fecha de la última foto, Monterrey), `q` (reclamo, envío, venta, pack o SKU). Devuelve `total`, `total_fotos`, `sin_revisar`, `completas`, `almacenes`, `motivos` e `items` |
 | GET | `/api/devoluciones/con-fotos/export.xlsx` | Excel de la subsección (21 columnas), mismos filtros y orden. `def` |
@@ -426,7 +449,10 @@ universo. No los filtres sólo en el React.
 19. **La marca «Mediación» no toca los datos de ML ni al revés** (§5j): se guarda en
     `mediacion_marcada`, nunca en `mediacion` (la sync la reescribe). Desmarcar no quita lo que
     ML detectó. Fijado en `test_devoluciones_mediacion_nuestra.py`.
-20. **Cambios de esquema:** migración idempotente en `init_database()`, siguiendo
+20. **`vista=nuestras` recorta el universo en el backend y conserva el aviso de plazos** (§5k):
+    no filtrar sólo en el React, no quitar las reaperturas ni el aviso. Fijado en
+    `test_devoluciones_mediacion_nuestra.py`.
+21. **Cambios de esquema:** migración idempotente en `init_database()`, siguiendo
     `_migrar_columna_logistica_devoluciones` y `_migrar_columnas_mediacion`.
 
 ## 8. Pruebas (correr con `backend/.venv/bin/python`)
@@ -442,7 +468,7 @@ universo. No los filtres sólo en el React.
 | `scripts/test_devoluciones_con_fotos.py` | «Con fotos» (§5g): entra por foto activa desde el corte, PDF/anulada/anterior no, caso viejo sí, sin defaults logísticos, No entregado, filtros, orden, Excel, lista principal intacta |
 | `scripts/test_devoluciones_conteo.py` | Conteo del periodo y filtro Revisión (§5h): las tarjetas ignoran los demás filtros, dependen de fechas/cuenta/devolución física, tarjeta = filtro, los 4 valores de Revisión, compatibilidad con `revisado`/`completa`, Excel |
 | `scripts/test_devoluciones_fecha_revision.py` | Fecha de revisión (§5i): día en hora de Monterrey (cruce de medianoche), exige Revisado, desmarcado/sin fecha fuera, último cambio, tarjeta con y sin rango, otras tarjetas intactas, Excel (columnas, filtro, vacías) |
-| `scripts/test_devoluciones_mediacion_nuestra.py` | Mediación nuestra (§5j): detección, marca, corte, supervivencia a la sync, tarjeta = filtro, Excel, migración |
+| `scripts/test_devoluciones_mediacion_nuestra.py` | Mediación nuestra (§5j): detección, marca, corte, supervivencia a la sync, tarjeta = filtro, Excel, migración; pestaña `vista=nuestras` y aviso de plazos (§5k) |
 | `scripts/test_logistica_devoluciones.py` | Normalización, privacidad, migración, refresco, filtros logísticos |
 | `scripts/test_ml_client_solo_lectura.py` | Allowlist, refresh, **401 de permiso sin refresh**, log sin secretos |
 | `scripts/test_sync_ml_e2e.py`, `test_sync_automatica.py`, `test_poda_notificaciones.py` | La cola compartida y el cliente |

@@ -4001,3 +4001,22 @@ comprador aparte (Excel de 29 columnas), refresco de cerrados por revisar. Se el
 
 **Aparte:** `test_envios_no_entregados.py` fallaba desde antes: sus datos de noviembre rebasaron el
 tope de 45 días. Ahora los topes se cuentan desde la fecha de los datos.
+
+## 2026-12-31 (b) — Devoluciones: la pestaña principal muestra sólo mediaciones nuestras
+
+**Pedido** de Gaby y Michelle: que en Devoluciones aparezcan solamente las mediaciones creadas por
+RELUVSA / NEREUS. Mario pidió revisar con GET si ML permite filtrarlo.
+
+**Diagnóstico** (BD de prod en sólo lectura y GET, sin refrescar el token): `claims/search` ignora
+`opened_by` y `players.role` no distingue; el dato sale de `status_history` / `actions-history`, que
+el portal ya guarda. De 239 casos visibles, 6 eran nuestros (5 RELUVSA, 1 NEREUS), **todos
+reaperturas**. Se revisó `actions-history` de los reclamos iniciados desde el 7-dic y no había
+ninguno sin detectar. Fuera del portal queda 5617027492 (la abrió RELUVSA el 24-nov, sin
+devolución, cerrada).
+
+**Riesgo señalado:** los otros 233 incluían 190 sin revisar y 16 con fecha de vencimiento nuestra, y la
+pieza se revisa antes de reabrir. **Decisión de Mario:** dejar lo demás en otra pestaña.
+
+**Cambios:** `vista=nuestras` en listado y Excel, `otras_por_atender` (aviso con enlace), ruta
+`/devoluciones/todas` y subelemento «Todas» en el menú. Sin cambios de esquema ni de sincronización.
+Probado en pantalla con datos de prueba y con todas las suites de Devoluciones.

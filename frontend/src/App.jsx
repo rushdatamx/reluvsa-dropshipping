@@ -42,7 +42,8 @@ function Shell() {
             <Route path="/ventas" element={<Ventas />} />
             <Route path="/facturas" element={<Facturas />} />
             <Route path="/incidencias" element={<Incidencias />} />
-            <Route path="/devoluciones" element={<AdminOnly><Devoluciones /></AdminOnly>} />
+            <Route path="/devoluciones" element={<AdminOnly><Devoluciones key="nuestras" vista="nuestras" /></AdminOnly>} />
+            <Route path="/devoluciones/todas" element={<AdminOnly><Devoluciones key="todas" vista="todas" /></AdminOnly>} />
             <Route path="/devoluciones/con-fotos" element={<AdminOnly><DevolucionesConFotos /></AdminOnly>} />
             <Route path="/metricas" element={<Metricas />} />
             <Route path="/publicaciones" element={<AdminOnly><Publicaciones /></AdminOnly>} />

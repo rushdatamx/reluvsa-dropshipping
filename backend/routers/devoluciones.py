@@ -288,6 +288,21 @@ def _resumen(items, revisado_desde=None, revisado_hasta=None):
             "revisadas_rango_hasta": revisado_hasta.isoformat() if revisado_hasta else None}
 
 
+# Pestañas (pedido de Gaby y Michelle, 2026-12-31): "nuestras" = sólo las mediaciones que
+# abrió o reabrió RELUVSA/NEREUS (mediacion_nuestra); "todas" = la lista completa. Recorta
+# el UNIVERSO, antes de tarjetas, almacenes y filtros, para que tabla y Excel coincidan.
+VISTAS = Literal["todas", "nuestras"]
+
+
+def _otras_por_atender(items, cuenta, ahora):
+    """Lo que queda FUERA de "nuestras" y tiene plazo nuestro sin revisar: el aviso evita
+    que una pieza venza sólo porque no se ve en la pestaña principal."""
+    fuera = [i for i in items if not i["mediacion_nuestra"] and i["devolucion_fisica"]
+             and (not cuenta or i["cuenta_ml"] == cuenta)]
+    return {"por_vencer": sum(_coincide_vencimiento(i, "por_vencer", ahora) for i in fuera),
+            "vencidos": sum(_coincide_vencimiento(i, "vencido", ahora) for i in fuera)}
+
+
 @router.get("")
 def listar(cuenta: Optional[str] = None, almacen: Optional[str] = None,
            mediacion: Optional[bool] = None, revisado: Optional[bool] = None,
@@ -299,7 +314,8 @@ def listar(cuenta: Optional[str] = None, almacen: Optional[str] = None,
            mediacion_por: Optional[Literal["cliente", "vendedor", "mercado_libre"]] = None,
            completa: Optional[Literal["si", "no"]] = None,
            revision: Optional[REVISIONES] = None,
-           revisado_desde: Optional[date] = None, revisado_hasta: Optional[date] = None):
+           revisado_desde: Optional[date] = None, revisado_hasta: Optional[date] = None,
+           vista: VISTAS = "todas"):
     if fecha_desde and fecha_hasta and fecha_desde > fecha_hasta:
         raise HTTPException(422, "La fecha inicial debe ser anterior a la final")
     if revisado_desde and revisado_hasta and revisado_desde > revisado_hasta:
@@ -307,6 +323,11 @@ def listar(cuenta: Optional[str] = None, almacen: Optional[str] = None,
     with get_db() as conn:
         rows = conn.execute("SELECT cuenta_ml, claim_id FROM ml_devoluciones").fetchall()
         all_items = [i for i in (_caso(conn, r["cuenta_ml"], r["claim_id"]) for r in rows) if _desde_corte(i)]
+    ahora = datetime.now(timezone.utc)
+    otras_por_atender = None
+    if vista == "nuestras":
+        otras_por_atender = _otras_por_atender(all_items, cuenta, ahora)
+        all_items = [i for i in all_items if i["mediacion_nuestra"]]
     almacenes = sorted({a for i in all_items for a in (i["almacen"] or "").split(", ") if a})
     resumen = _resumen([i for i in all_items if (not cuenta or i["cuenta_ml"] == cuenta)
                         and _en_rango(i, fecha_desde, fecha_hasta)
@@ -325,7 +346,6 @@ def listar(cuenta: Optional[str] = None, almacen: Optional[str] = None,
              and _coincide_estado_logistico(i, estado_logistico)
              and _en_rango(i, fecha_desde, fecha_hasta)
              and _revisado_en_rango(i, revisado_desde, revisado_hasta)]
-    ahora = datetime.now(timezone.utc)
     items = [i for i in items if _coincide_vencimiento(i, vencimiento, ahora)]
     # Sin devolución física (retorno vencido/cancelado, paquete perdido…) se OCULTA por
     # default, no se borra. El contador dice cuántos quedaron fuera por este filtro.
@@ -336,7 +356,7 @@ def listar(cuenta: Optional[str] = None, almacen: Optional[str] = None,
     # Del más urgente (vencidos) al que le faltan más días; luego abiertos en turno de
     # la otra parte; al final revisados, cerrados sin plazo y No entregado.
     items.sort(key=lambda i: clave_urgencia(i, ahora))
-    return {"total": len(items), "resumen": resumen, "almacenes": almacenes, "ocultos_sin_devolucion": ocultos_sin_devolucion, "sin_revisar": sum(not i["revisado"] for i in items),
+    return {"total": len(items), "resumen": resumen, "almacenes": almacenes, "otras_por_atender": otras_por_atender, "ocultos_sin_devolucion": ocultos_sin_devolucion, "sin_revisar": sum(not i["revisado"] for i in items),
             "completas": sum(bool(i["completa"]) for i in items),
             "sin_mediacion": sum(not i["mediacion"] for i in items),
             "logistica_consultada_en": min((i["logistica_consultada_en"] for i in items), default=None)
@@ -483,7 +503,8 @@ def exportar_excel(cuenta: Optional[str] = None, almacen: Optional[str] = None,
                    mediacion_por: Optional[Literal["cliente", "vendedor", "mercado_libre"]] = None,
                    completa: Optional[Literal["si", "no"]] = None,
                    revision: Optional[REVISIONES] = None,
-                   revisado_desde: Optional[date] = None, revisado_hasta: Optional[date] = None):
+                   revisado_desde: Optional[date] = None, revisado_hasta: Optional[date] = None,
+                   vista: VISTAS = "todas"):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
     from openpyxl.utils import get_column_letter
@@ -491,7 +512,7 @@ def exportar_excel(cuenta: Optional[str] = None, almacen: Optional[str] = None,
                    estado_logistico=estado_logistico, fecha_desde=fecha_desde, fecha_hasta=fecha_hasta,
                    vencimiento=vencimiento, tipo=tipo, devolucion_fisica=devolucion_fisica,
                    mediacion_por=mediacion_por, completa=completa, revision=revision,
-                   revisado_desde=revisado_desde, revisado_hasta=revisado_hasta)
+                   revisado_desde=revisado_desde, revisado_hasta=revisado_hasta, vista=vista)
     ahora = datetime.now(timezone.utc)
     libro = Workbook()
     hoja = libro.active
@@ -513,7 +534,8 @@ def exportar_excel(cuenta: Optional[str] = None, almacen: Optional[str] = None,
     hoja.auto_filter.ref = hoja.dimensions
     buf = io.BytesIO()
     libro.save(buf)
-    nombre = f"devoluciones_{datetime.now(timezone.utc).date().isoformat()}.xlsx"
+    prefijo = "mediaciones_nuestras" if vista == "nuestras" else "devoluciones"
+    nombre = f"{prefijo}_{datetime.now(timezone.utc).date().isoformat()}.xlsx"
     return StreamingResponse(iter([buf.getvalue()]),
                              media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                              headers={"Content-Disposition": f"attachment; filename={nombre}"})

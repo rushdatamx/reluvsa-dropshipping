@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
 import { detalleDevolucion, exportarDevolucionesExcel, listarDevoluciones } from '../services/api';
 import DetalleDevolucion from '../components/devoluciones/DetalleDevolucion';
@@ -9,8 +10,19 @@ import { Completa, MEDIACION_POR, OPCION_NUESTRAS, ResumenPlazo, SinDevolucion, 
 const hoyMonterrey = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Monterrey' }).format(new Date());
 const fechaCorta = (iso) => { const [a, m, d] = iso.split('-'); return `${d}/${m}/${a}`; };
 
-export default function Devoluciones() {
-  const [filtros, setFiltros] = useState({ cuenta: '', almacen: '', mediacion: '', revision: '', estado_logistico: 'en_camino', devolucion_fisica: 'si', fecha_desde: '', fecha_hasta: '', vencimiento: '', tipo: '', revisado_desde: '', revisado_hasta: '' });
+const VENCIMIENTOS = new Set(['hoy', 'por_vencer', 'vencido']);
+
+// vista 'nuestras' (principal) = sólo mediaciones que abrió o reabrió RELUVSA/NEREUS, o
+// marcadas por el equipo; 'todas' = la lista completa. El recorte lo hace el backend.
+export default function Devoluciones({ vista = 'todas' }) {
+  const nuestras = vista === 'nuestras';
+  const [query] = useSearchParams();
+  const vencimientoInicial = !nuestras && VENCIMIENTOS.has(query.get('vencimiento')) ? query.get('vencimiento') : '';
+  const cuentaInicial = !nuestras && ['principal', 'secundaria'].includes(query.get('cuenta')) ? query.get('cuenta') : '';
+  const [filtros, setFiltros] = useState({ cuenta: cuentaInicial, almacen: '', mediacion: '', revision: '', 
+    // Nuestras mediaciones casi siempre son de piezas ya entregadas: «En camino» las escondería.
+    estado_logistico: nuestras || vencimientoInicial ? 'todos' : 'en_camino', devolucion_fisica: nuestras ? 'todas' : 'si',
+    fecha_desde: '', fecha_hasta: '', vencimiento: vencimientoInicial, tipo: '', revisado_desde: '', revisado_hasta: '' });
   const [ahora, setAhora] = useState(Date.now);
   useEffect(() => {
     const actualizar = () => setAhora(Date.now());
@@ -30,8 +42,8 @@ export default function Devoluciones() {
   const paramsDeFiltros = useCallback(() => {
     const params = Object.fromEntries(Object.entries(filtros).filter(([, v]) => v !== ''));
     if (MEDIACION_POR.has(params.mediacion)) { params.mediacion_por = params.mediacion; delete params.mediacion; }
-    return params;
-  }, [filtros]);
+    return { ...params, vista };
+  }, [filtros, vista]);
   const [exportando, setExportando] = useState(false);
   // El Excel usa los MISMOS filtros que la tabla y el orden por urgencia del backend.
   const exportar = async () => {
@@ -40,7 +52,7 @@ export default function Devoluciones() {
       const { data: blob } = await exportarDevolucionesExcel(paramsDeFiltros());
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
-      link.href = url; link.download = `devoluciones_${new Date().toISOString().slice(0, 10)}.xlsx`; link.click();
+      link.href = url; link.download = `${nuestras ? 'mediaciones_nuestras' : 'devoluciones'}_${new Date().toISOString().slice(0, 10)}.xlsx`; link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       setError('');
     } catch (e) { setError('No se pudo exportar el Excel'); }
@@ -92,8 +104,10 @@ export default function Devoluciones() {
     : `Revisadas ${rd ? `del ${fechaCorta(rd)}` : 'hasta'} ${rh ? `${rd ? 'al' : ''} ${fechaCorta(rh)}` : 'en adelante'}`;
   const tarjetas = [
     ['Total', resumen.total, {}, null],
-    ['En mediación', resumen.mediacion, { mediacion: 'true' }, null],
-    ['Mediaciones nuestras', resumen.mediacion_nuestra, { mediacion: 'vendedor' }, 'Detectadas por ML o marcadas'],
+    ...(nuestras ? [] : [
+      ['En mediación', resumen.mediacion, { mediacion: 'true' }, null],
+      ['Mediaciones nuestras', resumen.mediacion_nuestra, { mediacion: 'vendedor' }, 'Detectadas por ML o marcadas'],
+    ]),
     ['Revisadas', resumen.revisadas, { revision: 'revisado' }, `${resumen.completas ?? 0} completadas`],
     ['Sin revisar', resumen.sin_revisar, { revision: 'sin_revisar' }, null],
     ['Completadas', resumen.completas, { revision: 'completado' }, 'Revisado + foto + comentario'],
@@ -101,6 +115,8 @@ export default function Devoluciones() {
     [tituloRevisadasRango, resumen.revisadas_rango, rangoRevision, 'Por fecha en que se marcó Revisado'],
   ];
   const tarjetaActiva = (cambios) => Object.entries({ ...BASE_TARJETA, ...cambios }).every(([k, v]) => filtros[k] === v);
+  const otras = data.otras_por_atender || {};
+  const enlaceOtras = (vencimiento) => `/devoluciones/todas?${new URLSearchParams({ vencimiento, ...(filtros.cuenta ? { cuenta: filtros.cuenta } : {}) })}`;
   const itemsFiltrados = data.items;
   const itemsOrdenados = useMemo(() => {
     if (!orden.campo) return itemsFiltrados;
@@ -148,8 +164,16 @@ export default function Devoluciones() {
   </th>;
 
   return <div>
-    <PageHeader title="Devoluciones" subtitle="Seguimiento logístico de devoluciones · Casos iniciados desde el 7 de diciembre de 2026, y anteriores con mediación nuestra desde esa fecha" />
+    <PageHeader title={nuestras ? 'Mediaciones nuestras' : 'Devoluciones'} subtitle={nuestras
+      ? 'Sólo mediaciones abiertas o reabiertas por RELUVSA / NEREUS, o marcadas por el equipo · Desde el 7 de diciembre de 2026'
+      : 'Seguimiento logístico de devoluciones · Casos iniciados desde el 7 de diciembre de 2026, y anteriores con mediación nuestra desde esa fecha'} />
     <PestanasDevoluciones />
+    {nuestras && (otras.por_vencer > 0 || otras.vencidos > 0) && <p className="mb-4 rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+      En «Todas las devoluciones» hay casos sin revisar con plazo de Mercado Libre:{' '}
+      {otras.por_vencer > 0 && <Link className="font-semibold underline" to={enlaceOtras('por_vencer')}>{otras.por_vencer} por vencer</Link>}
+      {otras.por_vencer > 0 && otras.vencidos > 0 && ' y '}
+      {otras.vencidos > 0 && <Link className="font-semibold underline" to={enlaceOtras('vencido')}>{otras.vencidos} {otras.vencidos === 1 ? 'vencido' : 'vencidos'}</Link>}.
+    </p>}
     {error && <p role="alert" className="mb-4 rounded bg-red-50 text-red-700 p-3">{error}</p>}
     <section className="mb-5 rounded-lg border bg-white p-4">
       <div className="flex flex-wrap items-center gap-4 mb-3">
@@ -176,9 +200,9 @@ export default function Devoluciones() {
         estadosLogisticos[0], ['entregado_al_vendedor', 'Entregado al vendedor'], ...estadosLogisticos.slice(1),
       ])}
       {filtro('devolucion_fisica', 'Devolución física', [['si', 'Sí (devoluciones reales)'], ['no', 'Sin devolución física'], ['todas', 'Todas']])}
-      {filtro('tipo', 'Tipo', [['', 'Todos'], ['reclamo', 'Reclamo'], ['no_entregado', 'No entregado']])}
+      {!nuestras && filtro('tipo', 'Tipo', [['', 'Todos'], ['reclamo', 'Reclamo'], ['no_entregado', 'No entregado']])}
       {filtro('almacen', 'Almacén', [['', 'Todos'], ...almacenes.map((a) => [a, a])])}
-      {filtro('mediacion', 'Mediación', [['', 'Todas'], ['true', 'Con mediación'], ['false', 'Sin mediación'], ['cliente', 'Abierta por el cliente'], OPCION_NUESTRAS, ['mercado_libre', 'Abierta por Mercado Libre']])}
+      {!nuestras && filtro('mediacion', 'Mediación', [['', 'Todas'], ['true', 'Con mediación'], ['false', 'Sin mediación'], ['cliente', 'Abierta por el cliente'], OPCION_NUESTRAS, ['mercado_libre', 'Abierta por Mercado Libre']])}
       {filtro('revision', 'Revisión', [['', 'Todos'], ['sin_revisar', 'Sin revisar'], ['revisado', 'Revisado (todos)'], ['revisado_incompleto', 'Revisado, falta foto o comentario'], ['completado', 'Completado']])}
       {filtro('vencimiento', 'Vencimiento', [['', 'Todos'], ['hoy', 'Vence hoy'], ['por_vencer', 'Por vencer'], ['vencido', 'Vencidos']])}
       <div className="flex flex-wrap items-center gap-2 text-sm text-gray-600">
@@ -221,7 +245,7 @@ export default function Devoluciones() {
           <span className="block text-xs text-gray-600">{mediacionNuestra(item)}</span>
           <span className="block text-xs text-gray-500">Último movimiento en ML: {fecha(item.actualizado_ml)}</span></> : '—'}</td><td className="p-3">{item.revisado ? 'Revisado' : 'Sin revisar'}</td><td className="p-3 whitespace-nowrap"><Completa item={item} /></td>
       </tr>)}</tbody></table>
-      {!itemsFiltrados.length && <p className="p-6 text-gray-500">No hay devoluciones para estos filtros.</p>}
+      {!itemsFiltrados.length && <p className="p-6 text-gray-500">{nuestras ? 'No hay mediaciones nuestras para estos filtros.' : 'No hay devoluciones para estos filtros.'}</p>}
     </div>
     <DetalleDevolucion detalle={detalle} setDetalle={setDetalle} onCambio={cargar} setError={setError} ahora={ahora} />
   </div>;

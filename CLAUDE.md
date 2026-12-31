@@ -564,6 +564,10 @@ Convenciones:
 ### 📍 PRÓXIMA SESIÓN: en qué está el proyecto
 
 - **Devoluciones** — 📘 **antes de cualquier cambio leer `docs/devoluciones.md`** (guía interna).
+  ⭐ **2026-12-31 — La pestaña principal es «Mediaciones nuestras»** (`/devoluciones`,
+  `vista=nuestras`): sólo las que abrió o reabrió RELUVSA/NEREUS, o marcadas; el resto en
+  `/devoluciones/todas`. 🔴 No quitar las reaperturas (son casi todas) ni el aviso de plazos por
+  vencer de la otra pestaña. Ver `docs/devoluciones.md` §5k.
   ⭐ **2026-12-31 — Fecha de vencimiento = plazo de ML para revisar la pieza devuelta** (3 días
   hábiles): `due_date` de `return_review_ok` en el reclamo **cerrado**. Filtro Vence hoy / Por
   vencer / Vencidos, sólo sin revisar. 🔴 La fecha nunca se calcula ni se borra cuando ML retira

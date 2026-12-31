@@ -138,6 +138,38 @@ try:
     check(listar(cuenta="secundaria")["resumen"]["mediacion_nuestra"] == 1, "respeta la cuenta")
     check(listar(fecha_desde="2026-12-07")["resumen"]["mediacion_nuestra"] == 3, "respeta la fecha de solicitud")
 
+    # ── Pestaña «Mediaciones nuestras» (vista=nuestras, §5k) ──────────────────
+    vista = listar(vista="nuestras", devolucion_fisica="todas")
+    check(ids(vista) == {"CLI", "REA", "ABR", "V_SI"}, f"vista: sólo abiertas, reabiertas o marcadas ({ids(vista)})")
+    check(vista["total"] == vista["resumen"]["total"] == vista["resumen"]["mediacion_nuestra"] == 4, "tarjetas = tabla")
+    r = client.get("/api/devoluciones/export.xlsx", params={**TODOS, "vista": "nuestras", "devolucion_fisica": "todas"})
+    hoja = list(load_workbook(BytesIO(r.content)).active.iter_rows(values_only=True))
+    check(len(hoja) - 1 == 4 and "mediaciones_nuestras_" in r.headers["content-disposition"], "Excel = tabla")
+    marcar("SIN", True)
+    check("SIN" in ids(listar(vista="nuestras")), "marcar mete el caso")
+    marcar("SIN", False)
+    check("SIN" not in ids(listar(vista="nuestras")), "desmarcar lo saca")
+    check(client.get("/api/devoluciones", params={"vista": "otra"}).status_code == 422, "vista inválida → 422")
+    sin_vista = listar()
+    check(sin_vista == listar(vista="todas") and sin_vista["otras_por_atender"] is None and "NOI" in ids(sin_vista),
+          "sin vista = lista completa")
+    check(vista["otras_por_atender"] == {"por_vencer": 0, "vencidos": 0}, "sin plazos no hay aviso")
+    with get_db() as conn:
+        for cid, limite in (("NOI", "2099-01-05T00:00:00+00:00"), ("SIN", "2026-12-12T00:00:00+00:00"),
+                            ("REA", "2099-01-05T00:00:00+00:00")):
+            conn.execute("UPDATE ml_devoluciones SET revision_fecha_limite=? WHERE claim_id=?", (limite, cid))
+        conn.execute("""INSERT INTO ventas_ml (num_venta, num_venta_origen, cuenta_ml, deposito)
+            VALUES ('o-NOI', 'o-NOI', 'principal', 'KIM'), ('o-REA', 'o-REA', 'principal', 'VAZLO')""")
+    vista = listar(vista="nuestras")
+    check(vista["otras_por_atender"] == {"por_vencer": 1, "vencidos": 1}, "cuenta sólo lo que queda fuera")
+    check("VAZLO" in vista["almacenes"] and "KIM" not in vista["almacenes"], "almacenes sólo de la vista")
+    check(listar(vista="nuestras", cuenta="secundaria")["otras_por_atender"] == {"por_vencer": 0, "vencidos": 0},
+          "el aviso respeta la cuenta")
+    client.patch("/api/devoluciones/principal/SIN", json={"revisado": True})
+    check(listar(vista="nuestras")["otras_por_atender"]["vencidos"] == 0, "lo revisado no avisa")
+    with get_db() as conn:
+        conn.execute("DELETE FROM ventas_ml")
+
     # ── Excel ────────────────────────────────────────────────────────────────
     r = client.get("/api/devoluciones/export.xlsx", params=TODOS)
     hoja = list(load_workbook(BytesIO(r.content)).active.iter_rows(values_only=True))
