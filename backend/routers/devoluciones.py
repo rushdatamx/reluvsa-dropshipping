@@ -152,7 +152,8 @@ def _caso(conn, cuenta, claim_id):
     item["mediacion_marcada"] = bool(item.get("mediacion_marcada"))
     item.update(mediacion_nuestra(item))
     item.update(calcular_vencimiento(item.get("origen"), item.get("estado_ml"), item.get("fecha_limite"),
-                                     item.get("vencimiento_responsable"), item.get("retorno_entregado_en")))
+                                     item.get("vencimiento_responsable"), item.get("revision_fecha_limite"),
+                                     item.get("revision_atendida_en")))
     if es_envio:
         # Sin reclamo no hay mediación ni plazo de respuesta.
         item["mediacion"] = False
@@ -248,6 +249,25 @@ def _revisado_en_rango(item, desde, hasta):
     return (desde is None or dia >= desde) and (hasta is None or dia <= hasta)
 
 
+# Filtro "Vencimiento" (pedido de Gaby/Michelle, 2026-12-31): plazo NUESTRO que falta
+# atender. Un caso Revisado sale del filtro aunque conserve su fecha en la tabla.
+#   hoy = vence hoy (día de Monterrey) y aún no pasa la hora · por_vencer = todos los
+#   vigentes, incluidos los de hoy · vencido = ya pasó.
+VENCIMIENTOS = Literal["hoy", "por_vencer", "vencido"]
+
+
+def _coincide_vencimiento(item, vencimiento, ahora):
+    if vencimiento is None:
+        return True
+    limite = _parse_utc(item.get("vencimiento"))
+    if limite is None or item.get("revisado"):
+        return False
+    if vencimiento == "vencido":
+        return limite <= ahora
+    return limite > ahora and (vencimiento == "por_vencer"
+                               or _fecha_local(limite.isoformat()).date() == _fecha_local(ahora.isoformat()).date())
+
+
 def _resumen(items, revisado_desde=None, revisado_hasta=None):
     """Tarjetas de conteo (2026-12-16): cuántos casos hay en el PERIODO. Universo =
     corte del 7-dic + rango de fechas + cuenta + devolución física; ignora a propósito
@@ -273,7 +293,7 @@ def listar(cuenta: Optional[str] = None, almacen: Optional[str] = None,
            mediacion: Optional[bool] = None, revisado: Optional[bool] = None,
            estado_logistico: Literal["en_camino", "entregado_al_vendedor", "todos", "preparacion", "entregado", "incidencia", "cancelado", "desconocido"] = "en_camino",
            fecha_desde: Optional[date] = None, fecha_hasta: Optional[date] = None,
-           vencimiento: Optional[Literal["24", "48", "72", "vencido", "sin_fecha"]] = None,
+           vencimiento: Optional[VENCIMIENTOS] = None,
            tipo: Optional[Literal["reclamo", "no_entregado"]] = None,
            devolucion_fisica: Literal["si", "no", "todas"] = "si",
            mediacion_por: Optional[Literal["cliente", "vendedor", "mercado_libre"]] = None,
@@ -305,30 +325,16 @@ def listar(cuenta: Optional[str] = None, almacen: Optional[str] = None,
              and _coincide_estado_logistico(i, estado_logistico)
              and _en_rango(i, fecha_desde, fecha_hasta)
              and _revisado_en_rango(i, revisado_desde, revisado_hasta)]
-    if vencimiento:
-        now = datetime.now(timezone.utc)
-        def coincide_plazo(item):
-            if item.get("origen") == "envio":
-                return False  # sin reclamo no hay plazo de respuesta que vigilar
-            try:
-                limite = datetime.fromisoformat((item["vencimiento"] or "").replace("Z", "+00:00"))
-                if limite.tzinfo is None:
-                    limite = limite.replace(tzinfo=timezone.utc)
-            except (ValueError, TypeError):
-                return vencimiento == "sin_fecha"
-            segundos = (limite - now).total_seconds()
-            return segundos <= 0 if vencimiento == "vencido" else (
-                vencimiento != "sin_fecha" and 0 < segundos <= int(vencimiento) * 3600)
-        items = [i for i in items if coincide_plazo(i)]
+    ahora = datetime.now(timezone.utc)
+    items = [i for i in items if _coincide_vencimiento(i, vencimiento, ahora)]
     # Sin devolución física (retorno vencido/cancelado, paquete perdido…) se OCULTA por
     # default, no se borra. El contador dice cuántos quedaron fuera por este filtro.
     ocultos_sin_devolucion = (sum(not i["devolucion_fisica"] for i in items)
                               if devolucion_fisica == "si" else 0)
     if devolucion_fisica != "todas":
         items = [i for i in items if i["devolucion_fisica"] == (devolucion_fisica == "si")]
-    # Del más urgente (vencidos) al que le faltan más días; luego abiertos sin fecha;
-    # al final cerrados y No entregado (no tienen plazo).
-    ahora = datetime.now(timezone.utc)
+    # Del más urgente (vencidos) al que le faltan más días; luego abiertos en turno de
+    # la otra parte; al final revisados, cerrados sin plazo y No entregado.
     items.sort(key=lambda i: clave_urgencia(i, ahora))
     return {"total": len(items), "resumen": resumen, "almacenes": almacenes, "ocultos_sin_devolucion": ocultos_sin_devolucion, "sin_revisar": sum(not i["revisado"] for i in items),
             "completas": sum(bool(i["completa"]) for i in items),
@@ -369,7 +375,7 @@ _SUBESTADOS = {"returned": "Devuelto al remitente", "returning_to_sender": "En r
                "stolen": "Robado", "destroyed": "Destruido", "return_failed": "Falló la devolución",
                "pending_recovery": "Pendiente de recuperar", "delayed": "Demorado"}
 COLUMNAS_EXCEL = ["Tipo", "Cuenta", "Venta", "Reclamo / envío", "SKU", "Almacén", "Fecha de vencimiento",
-                  "Plazo", "Quién debe actuar", "Albarán", "Fecha albarán", "Estado logístico",
+                  "Plazo", "Quién debe actuar", "Plazo del comprador / ML", "Albarán", "Fecha albarán", "Estado logístico",
                   "Estado del reclamo", "Devolución", "Mediación", "Mediación iniciada por",
                   "Mediación reabierta por", "Mediación nuestra", "Fecha mediación nuestra",
                   "Revisión", "Fecha de revisión", "Revisado por",
@@ -395,11 +401,15 @@ def _fecha_local(valor):
 
 
 def _texto_plazo(item, ahora):
-    """Mismo texto que la columna de la pantalla (plazo() en Devoluciones.jsx)."""
+    """Mismo texto que la columna de la pantalla (plazo() en formato.jsx)."""
     if item.get("origen") == "envio":
         return "No entregado: sin reclamo"
     if not item.get("vencimiento"):
-        return "Abierto: ML no informó fecha" if item.get("estado_ml") == "opened" else "Cerrado: sin acción pendiente"
+        if item.get("estado_ml") == "opened":
+            return _RESPONSABLES.get(item.get("plazo_otro_responsable")) or "Abierto: ML no informó fecha"
+        return "Plazo atendido en Mercado Libre" if item.get("revision_atendida_en") else "Cerrado: sin acción pendiente"
+    if item.get("revisado"):
+        return "Revisado"
     limite = datetime.fromisoformat(item["vencimiento"].replace("Z", "+00:00"))
     limite = limite if limite.tzinfo else limite.replace(tzinfo=timezone.utc)
     restante = (limite - ahora).total_seconds()
@@ -421,7 +431,7 @@ def _texto_completa(item):
 def _fila_excel(item, ahora):
     es_envio = item.get("origen") == "envio"
     quien = ("Revisar pieza devuelta" if item.get("vencimiento_tipo") == "revision"
-             else _RESPONSABLES.get(item.get("vencimiento_responsable"))) if item.get("vencimiento") else None
+             else _RESPONSABLES.get(item.get("vencimiento_responsable") or item.get("plazo_otro_responsable")))
     entregas = [f"Entregado a {'Depósito de Mercado Libre' if e.get('destino') == 'warehouse' else 'Vendedor'}"
                 for e in item.get("envios") or [] if e.get("estado_logistico") == "entregado"]
     estado_log = _ESTADOS_LOG.get(item.get("estado_logistico"), "Desconocido")
@@ -438,6 +448,7 @@ def _fila_excel(item, ahora):
         _fecha_local(item.get("vencimiento")),
         _texto_plazo(item, ahora),
         quien,
+        _fecha_local(item.get("plazo_otro")),
         item.get("albaran"),
         item.get("fecha_albaran"),
         " · ".join([estado_log, *entregas]),
@@ -466,7 +477,7 @@ def exportar_excel(cuenta: Optional[str] = None, almacen: Optional[str] = None,
                    mediacion: Optional[bool] = None, revisado: Optional[bool] = None,
                    estado_logistico: Literal["en_camino", "entregado_al_vendedor", "todos", "preparacion", "entregado", "incidencia", "cancelado", "desconocido"] = "en_camino",
                    fecha_desde: Optional[date] = None, fecha_hasta: Optional[date] = None,
-                   vencimiento: Optional[Literal["24", "48", "72", "vencido", "sin_fecha"]] = None,
+                   vencimiento: Optional[VENCIMIENTOS] = None,
                    tipo: Optional[Literal["reclamo", "no_entregado"]] = None,
                    devolucion_fisica: Literal["si", "no", "todas"] = "si",
                    mediacion_por: Optional[Literal["cliente", "vendedor", "mercado_libre"]] = None,
@@ -492,10 +503,10 @@ def exportar_excel(cuenta: Optional[str] = None, almacen: Optional[str] = None,
     for item in datos["items"]:
         hoja.append(_fila_excel(item, ahora))
     # Columnas de fecha por NOMBRE (con letras fijas se recorren al agregar columnas).
-    for nombre in ("Fecha de vencimiento", "Fecha mediación nuestra", "Fecha de revisión", "Fecha de solicitud"):
+    for nombre in ("Fecha de vencimiento", "Plazo del comprador / ML", "Fecha mediación nuestra", "Fecha de revisión", "Fecha de solicitud"):
         for celda in hoja[get_column_letter(COLUMNAS_EXCEL.index(nombre) + 1)][1:]:
             celda.number_format = "dd/mm/yyyy hh:mm"
-    anchos = [13, 11, 20, 16, 18, 18, 18, 22, 24, 14, 14, 30, 16, 20, 15, 20, 20, 26, 22, 12, 18, 26, 40, 30, 10, 34, 40, 18]
+    anchos = [13, 11, 20, 16, 18, 18, 18, 30, 24, 24, 14, 14, 30, 16, 20, 15, 20, 20, 26, 22, 12, 18, 26, 40, 30, 10, 34, 40, 18]
     for i, ancho in enumerate(anchos, start=1):
         hoja.column_dimensions[get_column_letter(i)].width = ancho
     hoja.freeze_panes = "A2"

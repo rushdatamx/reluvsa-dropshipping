@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { actualizarDevolucion, anularEvidenciaDevolucion, descargarEvidenciaDevolucion, detalleDevolucion, subirEvidenciaDevolucion } from '../../services/api';
-import { Completa, ResumenPlazo, SinDevolucion, destino, esEnvio, estadoDevolucion, fecha, iniciador, logistica, mediacionNuestra, mostrar, reabridor, subestados } from './formato';
+import { Completa, ResumenPlazo, SinDevolucion, destino, esEnvio, estadoDevolucion, fecha, iniciador, logistica, mediacionNuestra, mostrar, reabridor, responsables, subestados } from './formato';
 
 // Panel lateral de detalle de una devolución. Lo comparten la lista principal y la
 // subsección «Con fotos»: onCambio() recarga la lista que lo abrió.
@@ -78,6 +78,8 @@ export default function DetalleDevolucion({ detalle, setDetalle, onCambio, setEr
           <div><dt className="text-gray-500">Mediación reabierta por</dt><dd>{esEnvio(detalle) ? 'No aplica' : detalle.mediacion_reabierta_por ? `${reabridor(detalle)} · ${fecha(detalle.mediacion_fecha_reapertura)}` : 'No se reabrió'}</dd></div>
           <div><dt className="text-gray-500">Acción pendiente</dt><dd>{esEnvio(detalle) ? 'No aplica' : mostrar(detalle.accion_pendiente)}</dd></div>
           <div><dt className="text-gray-500">Fecha de vencimiento</dt><dd>{detalle.vencimiento ? fecha(detalle.vencimiento) : '—'}<ResumenPlazo item={detalle} ahora={ahora} /></dd></div>
+          {!esEnvio(detalle) && <div><dt className="text-gray-500">Pieza devuelta recibida</dt><dd>{detalle.retorno_entregado_en ? fecha(detalle.retorno_entregado_en) : 'Sin fecha de llegada al vendedor'}</dd></div>}
+          {detalle.plazo_otro && <div><dt className="text-gray-500">Plazo de la otra parte</dt><dd>{fecha(detalle.plazo_otro)}<span className="block text-xs text-gray-600">{responsables[detalle.plazo_otro_responsable]} · no es plazo nuestro</span></dd></div>}
           <div><dt className="text-gray-500">Unidades reclamadas</dt><dd>{mostrar(detalle.unidades_reclamadas)}</dd></div>
           <div><dt className="text-gray-500">{esEnvio(detalle) ? 'Motivo de cancelación' : 'Motivo'}</dt><dd>{mostrar(detalle.motivo)}</dd></div>
           <div><dt className="text-gray-500">Almacén</dt><dd>{mostrar(detalle.almacen)}</dd></div>

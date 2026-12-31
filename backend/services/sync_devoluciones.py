@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 from database import get_db
 from services import envios_no_entregados, ml_client
-from services.logistica_devoluciones import hay_mediacion, normalizar_devolucion
+from services.logistica_devoluciones import hay_mediacion, limite_revision, normalizar_devolucion, pide_revision
 from services.sync_ml import get_config, set_config
 
 CLAIM_RE = re.compile(r"^/?post-purchase/v1/claims/(\d+)(?:/)?$")
@@ -65,6 +65,34 @@ def _accion_vendedor(claim, detail):
     return accion, fecha, responsable if fecha else None
 
 
+# La fecha guardada de revisión se sigue verificando hasta 7 días después del límite.
+SEGUIMIENTO_REVISION = timedelta(days=7)
+
+
+def _revision_atendida(conn, cuenta, claim_id, claim, limite):
+    """Cuándo dejó ML de pedir la revisión de la pieza ANTES de su límite, o None.
+
+    ML retira la acción tanto si se atiende como si se vence. Sólo es "atendida" con
+    prueba: ya no está y el límite aún no pasa, o el reclamo se MOVIÓ desde lo guardado
+    y antes del límite. Sin prueba queda vencida: un vencido de más se ve y se corrige,
+    un atendido falso esconde el caso. Un límite vigente reinicia la marca."""
+    if limite:
+        return None
+    previo = conn.execute("""SELECT revision_fecha_limite, revision_atendida_en, actualizado_ml FROM ml_devoluciones
+        WHERE cuenta_ml=? AND claim_id=?""", (cuenta, str(claim_id))).fetchone()
+    if not previo or not previo["revision_fecha_limite"]:
+        return None
+    movido = _fecha_utc(claim.get("last_updated"))
+    if previo["revision_atendida_en"] or not movido or pide_revision(claim):
+        return previo["revision_atendida_en"]  # pide_revision: sigue ahí, pero sin fecha
+    limite_previo = datetime.fromisoformat(previo["revision_fecha_limite"])
+    movido_dt = datetime.fromisoformat(movido)
+    guardado = _fecha_utc(previo["actualizado_ml"])
+    vigente = max(datetime.now(timezone.utc), movido_dt) < limite_previo
+    se_movio = not guardado or movido_dt > datetime.fromisoformat(guardado)
+    return movido if vigente or (se_movio and movido_dt < limite_previo) else None
+
+
 def _es_claims_v1(claim):
     """Claims 1.0 (type=returns sin versión 2) no ofrece /detail: responde 401.
     Los returns v2 sí lo ofrecen y ahí viene la fecha límite (reclamo 5624797550)."""
@@ -103,10 +131,8 @@ def _envio_retorno_entregado(returned):
 
 
 def _fecha_retorno_entregado(cuenta, claim_id, returned):
-    """Fecha en que la pieza devuelta llegó al vendedor (base del plazo de revisión).
-
-    ML no manda el plazo de revisión en ningún campo (11 GET de diagnóstico,
-    2026-12-08); sólo la entrega del envío de regreso. Un GET por caso, sólo para
+    """Fecha en que la pieza devuelta llegó al vendedor (informativa: el plazo de
+    revisión lo manda ML, ver limite_revision). Un GET por caso, sólo para
     retornos movidos desde el corte operativo, y nunca se repite si ya se guardó.
     Es dato secundario: su fallo no cuesta el reclamo (salvo errores de la cuenta)."""
     ship_id = _envio_retorno_entregado(returned) if returned else None
@@ -289,13 +315,16 @@ def procesar_reclamo(cuenta, claim_id):
     now = datetime.now(timezone.utc).isoformat()
     with get_db() as conn:
         conn.execute("DELETE FROM ml_postventa_sin_devolucion WHERE cuenta_ml=? AND claim_id=?", (cuenta, str(claim_id)))
+        revision_limite = limite_revision(claim)
+        revision_atendida = _revision_atendida(conn, cuenta, claim_id, claim, revision_limite)
         conn.execute("""INSERT INTO ml_devoluciones
             (cuenta_ml, claim_id, order_id, pack_id, return_id, estado_ml, estado_devolucion,
              accion_pendiente, fecha_limite, unidades_reclamadas, motivo, reason_id, detalle,
              creado_ml, actualizado_ml, raw_claim, raw_return, productos_json, mediacion,
              mediacion_iniciada_por, mediacion_fecha_apertura, mediacion_historial_consultado_en, logistica_consultada_en,
-             vencimiento_responsable, raw_detail, retorno_entregado_en)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+             vencimiento_responsable, raw_detail, retorno_entregado_en,
+             revision_fecha_limite, revision_atendida_en)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(cuenta_ml,claim_id) DO UPDATE SET
              order_id=excluded.order_id, pack_id=excluded.pack_id, return_id=excluded.return_id,
              estado_ml=excluded.estado_ml, estado_devolucion=excluded.estado_devolucion,
@@ -309,6 +338,8 @@ def procesar_reclamo(cuenta, claim_id):
              vencimiento_responsable=excluded.vencimiento_responsable,
              raw_detail=excluded.raw_detail,
              retorno_entregado_en=COALESCE(excluded.retorno_entregado_en, ml_devoluciones.retorno_entregado_en),
+             revision_fecha_limite=COALESCE(excluded.revision_fecha_limite, ml_devoluciones.revision_fecha_limite),
+             revision_atendida_en=excluded.revision_atendida_en,
              mediacion_iniciada_por=ml_devoluciones.mediacion_iniciada_por""",
             (cuenta, str(claim_id), str(order_id) if order_id else None,
              str(pack_id) if pack_id else None, str(returned.get("id")) if returned and returned.get("id") else None,
@@ -320,7 +351,7 @@ def procesar_reclamo(cuenta, claim_id):
              json.dumps(productos, ensure_ascii=False), int(_hay_mediacion(claim)),
              None, None, None, now, responsable,
              json.dumps(_recortar_detail(detail), ensure_ascii=False) if detail else None,
-             retorno_entregado_en))
+             retorno_entregado_en, revision_limite, revision_atendida))
     actualizar_historial(cuenta, str(claim_id), claim)
     return True
 
@@ -445,7 +476,7 @@ def encolar_refresco_logistico(cuenta):
         # 🔴 Sólo reclamos: un caso origen='envio' encolaría /claims/envio-…, que
         # CLAIM_RE nunca procesa, y el aviso quedaría atorado para siempre. Esos casos
         # se refrescan en services/envios_no_entregados.py.
-        rows = conn.execute("""SELECT claim_id, raw_return, logistica_consultada_en, estado_ml
+        rows = conn.execute("""SELECT claim_id, raw_claim, raw_return, logistica_consultada_en, estado_ml
             FROM ml_devoluciones WHERE cuenta_ml=? AND origen='reclamo'""", (cuenta,)).fetchall()
         for row in rows:
             last = _fecha_utc(row["logistica_consultada_en"])
@@ -454,6 +485,13 @@ def encolar_refresco_logistico(cuenta):
             # ML cierra sale de las dos búsquedas de reconciliar y, sin webhook, se
             # quedaba "opened" para siempre (5621738121). También mueve la fecha límite.
             activo = estado in ("preparacion", "en_camino", "incidencia") or row["estado_ml"] == "opened"
+            # Cerrado con la pieza por revisar: se verifica si ML ya retiró la acción
+            # (atendida o vencida). Con tope, para no consultarlo para siempre, pero al
+            # menos UNA consulta posterior al límite (lo guardado puede ser viejo).
+            limite = None if activo else limite_revision(row["raw_claim"])
+            activo = activo or bool(limite and (
+                now < datetime.fromisoformat(limite) + SEGUIMIENTO_REVISION
+                or (last and datetime.fromisoformat(last) < datetime.fromisoformat(limite))))
             if last and (not activo or now - datetime.fromisoformat(last) < timedelta(hours=6)):
                 continue
             resource = f"/post-purchase/v1/claims/{row['claim_id']}"

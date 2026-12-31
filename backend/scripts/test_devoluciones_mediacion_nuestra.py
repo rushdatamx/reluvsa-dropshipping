@@ -141,7 +141,7 @@ try:
     # ── Excel ────────────────────────────────────────────────────────────────
     r = client.get("/api/devoluciones/export.xlsx", params=TODOS)
     hoja = list(load_workbook(BytesIO(r.content)).active.iter_rows(values_only=True))
-    check(list(hoja[0]) == router_dev.COLUMNAS_EXCEL and all(len(f) == 28 for f in hoja), "28 columnas alineadas")
+    check(list(hoja[0]) == router_dev.COLUMNAS_EXCEL and all(len(f) == 29 for f in hoja), "29 columnas alineadas")
     filas = {f["SKU"] or f["Reclamo / envío"]: f for f in (dict(zip(hoja[0], h)) for h in hoja[1:])}
     check(filas["REA"]["Mediación nuestra"] == "Detectada por Mercado Libre"
           and filas["REA"]["Fecha mediación nuestra"] == datetime(2026, 12, 24, 9, 54, 34), "hora de Monterrey")

@@ -5,6 +5,12 @@
 > de ese día. El contrato funcional (filtros, estados) está en
 > `docs/albaranes-logistica-devoluciones.md`; este documento describe **qué llega de ML y cómo**.
 
+> ⭐ **Corrección 2026-12-31:** las acciones del claim **sí** traen `due_date` cuando el reclamo está
+> **cerrado** con la pieza por revisar (`return_review_ok` / `return_review_unified_ok`, 69 de 976
+> reclamos guardados; `/detail` lo repite: "Devolución para revisar hasta el…"). Se guarda en
+> `revision_fecha_limite`. Donde abajo diga que `due_date` viene vacío o que ningún cerrado tiene
+> fecha, vale sólo para lo observado antes. Ver `docs/devoluciones.md` §5c.
+
 ## 1. Diagrama
 
 ```

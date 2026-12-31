@@ -11,14 +11,17 @@ export const subestados = { returned: 'Devuelto al remitente', returning_to_send
 export const estadoDevolucion = (item) => esEnvio(item) ? (subestados[item.estado_devolucion] || item.estado_devolucion) : item.estado_devolucion;
 
 export const fecha = (value) => value ? new Date(value).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Monterrey' }) : 'Sin fecha';
-// Fecha de vencimiento = el plazo vigente más cercano que calcula el backend
-// (respuesta del reclamo abierto o revisión de la pieza devuelta).
+export const responsables = { reluvsa: 'Responde RELUVSA', comprador: 'Turno del comprador', mediador: 'Turno de Mercado Libre', no_identificado: 'Responsable no informado' };
+// Fecha de vencimiento = plazo NUESTRO que manda ML (revisar la pieza devuelta, o responder
+// un reclamo abierto en turno del vendedor). El del comprador o ML va aparte (plazo_otro).
 export const plazo = (item, ahora) => {
   if (esEnvio(item)) return { tipo: 'no_aplica', texto: 'No entregado: sin reclamo', color: 'text-gray-500' };
   const limite = Date.parse(item.vencimiento);
   if (!Number.isFinite(limite)) return item.estado_ml === 'opened'
-    ? { tipo: 'sin_fecha', texto: 'Abierto: ML no informó fecha', color: 'text-gray-500' }
-    : { tipo: 'cerrado', texto: 'Cerrado: sin acción pendiente', color: 'text-gray-500' };
+    ? { tipo: 'sin_fecha', texto: responsables[item.plazo_otro_responsable] || 'Abierto: ML no informó fecha', color: 'text-gray-500' }
+    : { tipo: 'cerrado', texto: item.revision_atendida_en ? 'Plazo atendido en Mercado Libre' : 'Cerrado: sin acción pendiente', color: 'text-gray-500' };
+  // Revisado en el portal: ya no urge, pero la fecha de ML se conserva a la vista.
+  if (item.revisado) return { tipo: 'revisado', texto: 'Revisado', color: 'text-gray-500' };
   const restante = limite - ahora;
   const minutos = Math.max(1, Math.ceil(Math.abs(restante) / 60000));
   const duracion = minutos >= 1440 ? `${Math.floor(minutos / 1440)} d ${Math.floor((minutos % 1440) / 60)} h` : `${Math.floor(minutos / 60)} h ${minutos % 60} min`;
@@ -32,7 +35,6 @@ export const SinDevolucion = ({ item }) => item.devolucion_fisica === false
   ? <span className="block text-xs text-gray-600 mt-1"><span className="inline-block rounded bg-gray-200 px-1.5 py-0.5 font-medium text-gray-700">Sin devolución física</span> {item.sin_devolucion_motivo}</span>
   : null;
 
-export const responsables = { reluvsa: 'Responde RELUVSA', comprador: 'Turno del comprador', mediador: 'Turno de Mercado Libre', no_identificado: 'Responsable no informado' };
 export const quienVence = (item) => item.vencimiento_tipo === 'revision' ? 'Revisar pieza devuelta' : (responsables[item.vencimiento_responsable] || null);
 
 // COMPLETA = Revisado + al menos una foto JPG/PNG activa + comentario (lo calcula el backend).

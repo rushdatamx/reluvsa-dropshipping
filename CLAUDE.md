@@ -564,6 +564,10 @@ Convenciones:
 ### 📍 PRÓXIMA SESIÓN: en qué está el proyecto
 
 - **Devoluciones** — 📘 **antes de cualquier cambio leer `docs/devoluciones.md`** (guía interna).
+  ⭐ **2026-12-31 — Fecha de vencimiento = plazo de ML para revisar la pieza devuelta** (3 días
+  hábiles): `due_date` de `return_review_ok` en el reclamo **cerrado**. Filtro Vence hoy / Por
+  vencer / Vencidos, sólo sin revisar. 🔴 La fecha nunca se calcula ni se borra cuando ML retira
+  la acción; el plazo del comprador va aparte (`plazo_otro`). Ver `docs/devoluciones.md` §5c.
   ⭐ **2026-12-24 — Botón «Mediación» y mediaciones nuestras:** marca manual junto a Revisado +
   lo que ML detecta como abierto o reabierto por RELUVSA/NEREUS; tarjeta, columna, filtro y Excel
   (28). 🔴 La marca vive en `mediacion_marcada`, nunca en `mediacion` (la sync la reescribe). Un
@@ -609,8 +613,7 @@ Convenciones:
   borran (incluye 49 reclamos aún abiertos). Ver `docs/devoluciones.md` §5d.
   ⭐ **2026-12-08 — Fecha de vencimiento:** `/detail` también en returns v2, la fecha se
   guarda aunque el turno sea del comprador/mediador, abiertos re-encolados cada 6 h y orden
-  por urgencia. ⬜ Falta calibrar `DIAS_REVISION` (plazo para revisar la pieza devuelta: ML no
-  lo manda) con la fecha que Gaby ve para 2000015864246421. Ver `docs/devoluciones.md` §5c.
+  por urgencia. (Reemplazado en parte el 2026-12-31: ML sí manda el plazo de revisión.) Ver `docs/devoluciones.md` §5c.
   Estado previo: **completa y desplegada en producción** (verificado 2026-12-04: el código de
   `routers/devoluciones.py`, `services/sync_devoluciones.py` y `services/logistica_devoluciones.py`
   es idéntico en local y en Railway). Incluye logística (En camino por defecto, sin corte fijo,

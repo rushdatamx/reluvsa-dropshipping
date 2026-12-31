@@ -1022,6 +1022,19 @@ def _migrar_columnas_vencimiento_devoluciones(cursor):
     for nombre in ("vencimiento_responsable", "raw_detail", "retorno_entregado_en"):
         if nombre not in cols:
             cursor.execute(f"ALTER TABLE ml_devoluciones ADD COLUMN {nombre} TEXT")
+    # Plazo para revisar la pieza devuelta (2026-12-31): due_date de la acción
+    # return_review_ok del reclamo CERRADO. Se conserva aunque ML retire la acción.
+    if "revision_atendida_en" not in cols:
+        cursor.execute("ALTER TABLE ml_devoluciones ADD COLUMN revision_atendida_en TEXT")
+    if "revision_fecha_limite" not in cols:
+        cursor.execute("ALTER TABLE ml_devoluciones ADD COLUMN revision_fecha_limite TEXT")
+        # Una sola vez, con lo ya guardado (sin llamadas a ML).
+        from services.logistica_devoluciones import limite_revision
+        for rowid, raw in cursor.execute(
+                "SELECT rowid, raw_claim FROM ml_devoluciones WHERE raw_claim IS NOT NULL").fetchall():
+            limite = limite_revision(raw)
+            if limite:
+                cursor.execute("UPDATE ml_devoluciones SET revision_fecha_limite=? WHERE rowid=?", (limite, rowid))
 
 
 def _migrar_columna_num_venta_pdf(cursor):

@@ -125,66 +125,74 @@ def clasificar_devolucion_fisica(origen, raw_claim, raw_return, raw_envio, estad
     return fisica
 
 
-# ── Fecha de vencimiento (2026-12-08) ───────────────────────────────────────────
-# Dos plazos distintos, ambos de RELUVSA o visibles para ella:
-#   - respuesta: fecha límite del reclamo ABIERTO (detail.due_date / acción del
-#     vendedor), con quién debe actuar.
-#   - revision : plazo para revisar la pieza devuelta. ML NO lo manda en ningún campo
-#     (11 GET de diagnóstico); lo calcula desde la entrega del retorno al vendedor.
-# ⬜ DIAS_REVISION queda en None hasta calibrarlo con la fecha que Gaby ve en ML para
-#    el reclamo 5610422562 (retorno entregado 2026-11-30 12:17 MX). Con None, la fecha
-#    de revisión NO se muestra: inventar un plazo es peor que no mostrarlo.
-DIAS_REVISION = None
+# ── Fecha de vencimiento (2026-12-08; plazo de revisión de ML desde 2026-12-31) ──
+# VENCIMIENTO = el plazo del VENDEDOR (RELUVSA/NEREUS), siempre con la fecha de ML:
+#   - revision : reclamo CERRADO con la pieza devuelta por revisar. ML lo manda en el
+#     due_date de return_review_ok (3 días hábiles desde la llegada, con sus feriados).
+#   - respuesta: reclamo ABIERTO cuyo turno es del vendedor.
+# El plazo del comprador o del mediador NO es vencimiento: va en plazo_otro.
+# 🔴 Nunca se calcula una fecha: sin due_date de ML no hay vencimiento.
+ACCIONES_REVISION = {"return_review_ok", "return_review_unified_ok"}
 
 
-def calcular_vencimiento(origen, estado_ml, fecha_limite, responsable, retorno_entregado_en,
-                         dias_revision=None):
-    """{"vencimiento", "vencimiento_tipo", "vencimiento_responsable"} del caso."""
-    from datetime import datetime, timedelta, timezone
-    vacio = {"vencimiento": None, "vencimiento_tipo": None, "vencimiento_responsable": None}
-    if origen == "envio":
-        return vacio  # sin reclamo no hay plazo
-    dias = DIAS_REVISION if dias_revision is None else dias_revision
-    candidatos = []
-    if estado_ml == "opened" and fecha_limite:
-        candidatos.append((fecha_limite, "respuesta", responsable or "no_identificado"))
-    if dias and retorno_entregado_en:
-        try:
-            entrega = datetime.fromisoformat(retorno_entregado_en.replace("Z", "+00:00"))
-            if entrega.tzinfo is None:
-                entrega = entrega.replace(tzinfo=timezone.utc)
-            revision = (entrega.astimezone(timezone.utc) + timedelta(days=dias)).isoformat()
-            candidatos.append((revision, "revision", "reluvsa"))
-        except (ValueError, TypeError, AttributeError):
-            pass
-    if not candidatos:
-        return vacio
-    def utc(valor):
+def _utc(valor):
+    from datetime import datetime, timezone
+    try:
         dt = datetime.fromisoformat(valor.replace("Z", "+00:00"))
-        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-    validos = []
-    for fecha, tipo, quien in candidatos:
-        try:
-            validos.append((utc(fecha), fecha, tipo, quien))
-        except (ValueError, TypeError, AttributeError):
-            continue
-    if not validos:
-        return vacio
-    _, fecha, tipo, quien = min(validos)
-    return {"vencimiento": fecha, "vencimiento_tipo": tipo, "vencimiento_responsable": quien}
+    except (ValueError, TypeError, AttributeError):
+        return None
+    return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
+
+
+def _acciones_revision(claim):
+    claim = claim if isinstance(claim, dict) else _json(claim)
+    if not isinstance(claim, dict) or claim.get("status") != "closed":
+        return []
+    return [a for p in claim.get("players") or [] if isinstance(p, dict)
+            and p.get("role") == "respondent" and p.get("type") == "seller"
+            for a in p.get("available_actions") or [] if isinstance(a, dict)
+            and a.get("action") in ACCIONES_REVISION]
+
+
+def pide_revision(claim):
+    """ML todavía pide revisar la pieza devuelta (aunque no informe la fecha)."""
+    return bool(_acciones_revision(claim))
+
+
+def limite_revision(claim):
+    """Fecha límite UTC (ISO) para revisar la pieza devuelta, o None si ML no la informa."""
+    fechas = [f for f in (_utc(a.get("due_date")) for a in _acciones_revision(claim)) if f]
+    return min(fechas).isoformat() if fechas else None
+
+
+def calcular_vencimiento(origen, estado_ml, fecha_limite, responsable,
+                         revision_fecha_limite=None, revision_atendida_en=None):
+    """Plazo del vendedor (vencimiento*) y, aparte, el de la otra parte (plazo_otro*)."""
+    res = {"vencimiento": None, "vencimiento_tipo": None, "vencimiento_responsable": None,
+           "plazo_otro": None, "plazo_otro_responsable": None}
+    if origen == "envio":
+        return res  # sin reclamo no hay plazo
+    if estado_ml == "opened":
+        if _utc(fecha_limite):
+            if responsable == "reluvsa":
+                res.update(vencimiento=fecha_limite, vencimiento_tipo="respuesta", vencimiento_responsable="reluvsa")
+            else:
+                res.update(plazo_otro=fecha_limite, plazo_otro_responsable=responsable or "no_identificado")
+    elif _utc(revision_fecha_limite) and not revision_atendida_en:
+        res.update(vencimiento=revision_fecha_limite, vencimiento_tipo="revision", vencimiento_responsable="reluvsa")
+    return res
 
 
 def clave_urgencia(item, ahora):
-    """Orden de la tabla: (0) con vencimiento, de la fecha más antigua (vencidos) a la
-    más lejana; (1) reclamos abiertos sin fecha; (2) cerrados y No entregado."""
-    from datetime import datetime, timezone
-    venc = item.get("vencimiento")
-    if venc:
-        try:
-            dt = datetime.fromisoformat(venc.replace("Z", "+00:00"))
-            dt = dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-            return (0, dt.timestamp(), item.get("claim_id") or "")
-        except (ValueError, TypeError):
-            pass
-    abierto = item.get("origen") != "envio" and item.get("estado_ml") == "opened"
-    return (1 if abierto else 2, 0, item.get("claim_id") or "")
+    """Orden de la tabla: (0) sin revisar con vencimiento, de la fecha más antigua
+    (vencidos) a la más lejana; (1) abiertos sin plazo nuestro, por el plazo de la otra
+    parte; (2) revisados, cerrados sin plazo y No entregado."""
+    cid = item.get("claim_id") or ""
+    if not item.get("revisado"):
+        venc = _utc(item.get("vencimiento"))
+        if venc:
+            return (0, venc.timestamp(), cid)
+        if item.get("origen") != "envio" and item.get("estado_ml") == "opened":
+            otro = _utc(item.get("plazo_otro"))
+            return (1, otro.timestamp() if otro else float("inf"), cid)
+    return (2, 0, cid)

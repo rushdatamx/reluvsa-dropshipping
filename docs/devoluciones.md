@@ -7,7 +7,8 @@
 >   de producción y hallazgos H1–H6.
 > - `docs/albaranes-logistica-devoluciones.md`: contrato de estados logísticos y filtros.
 >
-> Última revisión: 2026-12-24 (**botón «Mediación» y mediaciones nuestras**, §5j).
+> Última revisión: 2026-12-31 (**Fecha de vencimiento = plazo de ML para revisar la pieza**, §5c).
+> Antes: 2026-12-24 (**botón «Mediación» y mediaciones nuestras**, §5j).
 > Antes: 2026-12-22 (**fecha de revisión**: filtro, tarjeta y columnas del Excel, §5i).
 > Antes: 2026-12-16 (**conteo del periodo y filtro Revisión**, §5h; subsección «Con fotos», §5g; comentario y estado Completa,
 > §5f; mediación reabierta por RELUVSA/NEREUS, §5e). Antes:
@@ -112,7 +113,7 @@ GET /shipments/{id} ──► sin date_shipped o delivered ─► caché final (
 | Orden | `productos_json` (SKU, título, unidades, store_id) |
 | Historial | `mediacion_iniciada_por` (`reluvsa`/`cliente`/`mercado_libre`/`no_identificado`), `mediacion_fecha_apertura`, `mediacion_historial_consultado_en` |
 | Reapertura (`actions-history`, sólo `stage=recontact`) | `mediacion_reabierta_por` (`reluvsa`/`cliente`/`no_identificado`), `mediacion_fecha_reapertura`, `mediacion_motivo_reapertura` (código de ML, p. ej. `SRF2`; no se muestra) |
-| Vencimiento | `vencimiento_responsable` (`reluvsa`/`comprador`/`mediador`/`no_identificado`), `raw_detail` (allowlist del `/detail`: `due_date, action_responsible, title, problem`), `retorno_entregado_en` (llegada del retorno al vendedor) |
+| Vencimiento | `vencimiento_responsable` (`reluvsa`/`comprador`/`mediador`/`no_identificado`), `raw_detail` (allowlist del `/detail`: `due_date, action_responsible, title, problem`), `retorno_entregado_en` (llegada del retorno al vendedor), `revision_fecha_limite`, `revision_atendida_en` (§5c) |
 | Interno | `logistica_consultada_en`, `revisado`, `seguimiento_usuario`, `seguimiento_fecha`, `comentario`, `comentario_usuario`, `comentario_fecha`, `mediacion_marcada`, `mediacion_marcada_usuario`, `mediacion_marcada_fecha` (§5j) |
 | Origen | `origen` (`reclamo` por defecto / `envio`), `shipment_id`, `raw_envio` (allowlist del envío, sin direcciones) |
 
@@ -167,32 +168,38 @@ sola de grupo), en camino, entregado, incidencia del retorno de un reclamo, `pen
 y `delayed` de un no entregado, y **un reclamo abierto sin retorno todavía**.
 Simulado contra los 899 casos de prod: 213 ocultos y 0 en camino, entregados o en preparación.
 
-## 5c. Fecha de vencimiento (2026-12-08)
+## 5c. Fecha de vencimiento = plazo de ML para NOSOTROS (2026-12-31)
 
-Pedido de Gaby: casi ningún caso tenía fecha (16 de 899) y la tabla debía ir de lo más
-urgente a lo que le faltan más días. Diagnóstico con 11 GET autorizados por Mario:
+Pedido de Gaby/Michelle: filtrar lo que está **por vencer** (3 días hábiles). El filtro anterior
+(24/48/72 h) daba 0 casos: sólo usaba fechas de reclamos abiertos, casi todas del comprador.
 
-- **Plazo de respuesta** (`fecha_limite`, sólo reclamos abiertos): viene casi siempre de
-  `/detail.due_date` (las acciones del claim traen `due_date` vacío). `/detail` se pide a
-  todo reclamo **salvo Claims v1** (`type=returns` sin `claim_version` ≥ 2, responde 401).
-  La fecha se guarda **aunque el turno sea del comprador o del mediador**; el responsable
-  va en `vencimiento_responsable`. Un permiso negado en `/detail` = sin detalle.
-- **Plazo de revisión de la pieza devuelta**: ML **no lo manda en ningún campo**
-  (`/detail`, `/returns/{id}/reviews`, `/v2/.../returns`, `expected-resolutions`,
-  `status_history`). Sólo hay la entrega del envío de regreso: un GET
-  `/shipments/{id}` → `status_history.date_delivered` → `retorno_entregado_en`, una vez por
-  caso, sólo retornos movidos desde el corte (2026-11-12). El plazo es
-  `entrega + logistica_devoluciones.DIAS_REVISION`. ⬜ **`DIAS_REVISION = None` hasta
-  calibrarlo con la fecha que Gaby ve en ML** para el reclamo 5610422562 (entrega
-  2026-11-30 12:17 MX); con `None` no se muestra.
-- `_caso` expone `vencimiento` (el plazo vigente más cercano), `vencimiento_tipo`
-  (`respuesta`/`revision`) y `vencimiento_responsable` (`calcular_vencimiento`).
-- **Orden** (`clave_urgencia`, backend; el React no re-ordena salvo clic en un título):
-  vencidos (del más antiguo) → por vencer (del más cercano) → abiertos sin fecha →
-  cerrados y No entregado. El filtro **Vencimiento** usa `vencimiento`.
-- **Frescura:** todo reclamo `opened` se re-encola cada 6 h (`encolar_refresco_logistico`).
-  Antes una mediación cerrada sin webhook se quedaba "opened" para siempre (sale de las
-  dos búsquedas de `reconciliar`).
+- **El plazo de revisión SÍ lo manda ML:** `due_date` de la acción `return_review_ok` /
+  `return_review_unified_ok` del vendedor, **con el reclamo ya cerrado** y la pieza entregada en
+  su dirección. Equivale a 3 días hábiles desde la llegada, con los feriados de ML (no cuenta 24,
+  25 y 31-dic ni 1-ene). ⚠️ El diagnóstico del 2026-12-08 decía que no existía: el caso de muestra
+  ya no traía la acción y el código descartaba todo `due_date` de reclamos cerrados.
+- `logistica_devoluciones.limite_revision(claim)` la lee; `procesar_reclamo` la guarda en
+  `revision_fecha_limite`. **Nunca se calcula una fecha.**
+- **ML retira la acción al atenderse o al vencerse.** La fecha se conserva. Es
+  **atendida** (`revision_atendida_en`, "Plazo atendido en Mercado Libre") sólo con prueba: la acción
+  ya no está y el límite sigue vigente, o `last_updated` avanzó desde lo guardado y es anterior al
+  límite. Si no → **Vencido** (un atendido falso escondería el caso). Un límite nuevo reinicia la marca.
+- **Vencimiento** (`calcular_vencimiento`) = ese plazo o, en un reclamo abierto, el de respuesta
+  **sólo si el turno es del vendedor**. El del comprador o ML va en `plazo_otro` /
+  `plazo_otro_responsable` (detalle y Excel; en la tabla sólo "Turno del comprador").
+- **Filtro** `vencimiento`: `hoy` (día de Monterrey, aún vigente) · `por_vencer` (todos los
+  vigentes, incluye hoy) · `vencido`. Sólo casos **sin revisar**. La pantalla pasa Estado
+  logístico a «Todos» al usarlo.
+- Un **Revisado** conserva su fecha a la vista, sin alarma: marcarlo en el portal **no** responde en ML.
+- **Orden** (`clave_urgencia`): vencidos → por vencer → abiertos en turno ajeno → revisados,
+  cerrados sin plazo y No entregado.
+- **Frescura:** todo reclamo `opened` se re-encola cada 6 h; también los cerrados que aún traen la
+  acción, hasta 7 días después del límite (`SEGUIMIENTO_REVISION`) y al menos una vez pasado el límite.
+- **Sin plazo es correcto** si la pieza regresó al depósito de ML (`warehouse`).
+- `/detail` se pide a todo reclamo **salvo Claims v1** (responde 401). `retorno_entregado_en`
+  (llegada de la pieza, un GET por caso) es informativo.
+- Límite conocido: 18 piezas entregadas antes del cambio ya no traían la fecha y no se recupera.
+  Los plazos de `recontact` y de "Devolución no entregada" existen, pero no se usan.
 
 ## 5d. Borrón y cuenta nueva: corte del 7-dic-2026 (2026-12-08)
 
@@ -358,8 +365,8 @@ existía, pero dentro de un selector y tapada por el default «En camino».
 
 | Método | Ruta | Uso |
 |---|---|---|
-| GET | `/api/devoluciones` | Lista. Filtros: `cuenta`, `almacen`, `mediacion`, `revisado`, `estado_logistico` (default `en_camino`; también `entregado_al_vendedor`, `todos`, `preparacion`, `entregado`, `incidencia`, `cancelado`, `desconocido`), `fecha_desde`/`fecha_hasta` (de solicitud, inclusivas; en No entregado = fecha de no-entrega), `tipo` (`reclamo`/`no_entregado`), `vencimiento` (`24`/`48`/`72`/`vencido`/`sin_fecha`), `devolucion_fisica` (`si` default / `no` / `todas`, §5b), `mediacion_por` (`cliente`/`mercado_libre` = quién abrió; `vendedor` = mediación nuestra: RELUVSA/NEREUS abrió **o reabrió**, o marcada, §5j), `completa` (`si`/`no`, §5f), `revision` (`sin_revisar`/`revisado`/`revisado_incompleto`/`completado`, §5h), `revisado_desde`/`revisado_hasta` (fecha en que se marcó Revisado, Monterrey, §5i). Devuelve `total`, `resumen` (tarjetas del periodo, §5h, más `revisadas_rango`, §5i), `completas`, `ocultos_sin_devolucion` (los que pasan los demás filtros pero quedan fuera por `devolucion_fisica=si`), `almacenes`, `sin_revisar`, `sin_mediacion`, `logistica_consultada_en` e `items` |
-| GET | `/api/devoluciones/export.xlsx` | Excel con los **mismos filtros y el mismo orden** que el listado (reusa `listar`); 28 columnas (incluye "Mediación nuestra", "Fecha mediación nuestra", "Mediación reabierta por", "Fecha de revisión", "Revisado por", "Comentario" y "Completa"), sin datos del comprador; fechas en hora de Monterrey. Es `def` (no `async`) |
+| GET | `/api/devoluciones` | Lista. Filtros: `cuenta`, `almacen`, `mediacion`, `revisado`, `estado_logistico` (default `en_camino`; también `entregado_al_vendedor`, `todos`, `preparacion`, `entregado`, `incidencia`, `cancelado`, `desconocido`), `fecha_desde`/`fecha_hasta` (de solicitud, inclusivas; en No entregado = fecha de no-entrega), `tipo` (`reclamo`/`no_entregado`), `vencimiento` (`hoy`/`por_vencer`/`vencido`, sólo sin revisar, §5c), `devolucion_fisica` (`si` default / `no` / `todas`, §5b), `mediacion_por` (`cliente`/`mercado_libre` = quién abrió; `vendedor` = mediación nuestra: RELUVSA/NEREUS abrió **o reabrió**, o marcada, §5j), `completa` (`si`/`no`, §5f), `revision` (`sin_revisar`/`revisado`/`revisado_incompleto`/`completado`, §5h), `revisado_desde`/`revisado_hasta` (fecha en que se marcó Revisado, Monterrey, §5i). Devuelve `total`, `resumen` (tarjetas del periodo, §5h, más `revisadas_rango`, §5i), `completas`, `ocultos_sin_devolucion` (los que pasan los demás filtros pero quedan fuera por `devolucion_fisica=si`), `almacenes`, `sin_revisar`, `sin_mediacion`, `logistica_consultada_en` e `items` |
+| GET | `/api/devoluciones/export.xlsx` | Excel con los **mismos filtros y el mismo orden** que el listado (reusa `listar`); 29 columnas (incluye "Plazo del comprador / ML", "Mediación nuestra", "Fecha mediación nuestra", "Mediación reabierta por", "Fecha de revisión", "Revisado por", "Comentario" y "Completa"), sin datos del comprador; fechas en hora de Monterrey. Es `def` (no `async`) |
 | GET | `/api/devoluciones/con-fotos` | Subsección «Con fotos» (§5g). Filtros: `cuenta`, `almacen`, `tipo`, `motivo`, `mediacion`, `mediacion_por`, `revisado`, `completa`, `foto_desde`/`foto_hasta` (fecha de la última foto, Monterrey), `q` (reclamo, envío, venta, pack o SKU). Devuelve `total`, `total_fotos`, `sin_revisar`, `completas`, `almacenes`, `motivos` e `items` |
 | GET | `/api/devoluciones/con-fotos/export.xlsx` | Excel de la subsección (21 columnas), mismos filtros y orden. `def` |
 | GET | `/api/devoluciones/{cuenta}/{claim_id}` | Detalle más la lista de evidencias |
@@ -398,8 +405,8 @@ universo. No los filtres sólo en el React.
     de retorno o un subestado que no conocemos deja el caso visible; un reclamo abierto sin
     retorno también. Esconder una devolución real es peor que mostrar una que sobra.
     Fijado en `test_devoluciones_sin_retorno.py`.
-13. **La fecha límite no se descarta por el responsable**, y el plazo de revisión **no se
-    inventa**: sin `DIAS_REVISION` calibrado no se muestra. Fijado en
+13. **El vencimiento es sólo el plazo nuestro y siempre la fecha de ML** (§5c): no se calcula,
+    no se borra cuando ML retira la acción y el del comprador va aparte. Fijado en
     `test_devoluciones_vencimiento.py`.
 14. **La reapertura no se deduce** (§5e): `actions-history` sólo para `stage=recontact`;
     sin acción de una parte identificable → `no_identificado`. El valor interno `reluvsa` se
@@ -429,7 +436,7 @@ universo. No los filtres sólo en el React.
 | `scripts/test_devoluciones_e2e.py` | Cola, reintentos, sin devolución, cruce, filtros, marcas, evidencias, permisos, historial, **H1** |
 | `scripts/test_envios_no_entregados.py` | No entregados: subestados, privacidad, carrito, caché, corte, deduplicación, cola de reclamos, filtros Tipo/Entregado al vendedor, marcas |
 | `scripts/test_devoluciones_sin_retorno.py` | Sin devolución física: clasificador por grupo, "ante la duda se muestra", selector `si`/`no`/`todas`, contador de ocultos, nada se borra |
-| `scripts/test_devoluciones_vencimiento.py` | Fecha de vencimiento: `/detail` en returns v2 y no en v1, responsable, permiso negado, entrega del retorno (un GET, corte), re-encolado de abiertos, orden por urgencia, filtro |
+| `scripts/test_devoluciones_vencimiento.py` | Fecha de vencimiento (§5c): plazo de `return_review_ok` en cerrados, atendida o vencida, límite nuevo, turno del comprador aparte, filtro hoy/por vencer/vencido, refresco y su tope, migración, `/detail`, orden, Excel |
 | `scripts/test_devoluciones_reapertura.py` | Mediación reabierta (§5e): caso real 5630101349, `actions-history` sólo en recontact, errores, filtro `mediacion_por`, Excel RELUVSA/NEREUS, migración |
 | `scripts/test_devoluciones_completa.py` | Completa (§5f): las 3 condiciones, PDF no cuenta, comentario editable, anular/restaurar, cupo de activas, No entregado, filtro, Excel, migración |
 | `scripts/test_devoluciones_con_fotos.py` | «Con fotos» (§5g): entra por foto activa desde el corte, PDF/anulada/anterior no, caso viejo sí, sin defaults logísticos, No entregado, filtros, orden, Excel, lista principal intacta |

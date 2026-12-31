@@ -33,6 +33,12 @@ from services import ml_client, sync_devoluciones  # noqa: E402
 init_database()
 init_database()  # la migración es idempotente
 
+# Los datos son de mediados de noviembre de 2026: los topes de antigüedad se cuentan
+# desde ahí para que la suite no dependa del día en que se corre.
+_ANTIGUEDAD = datetime.now(timezone.utc) - datetime(2026, 11, 20, tzinfo=timezone.utc)
+ene.SEGUIMIENTO_MAX += _ANTIGUEDAD
+ene.ABANDONO_SIN_CASO += _ANTIGUEDAD
+
 ok = 0
 
 
@@ -204,7 +210,8 @@ try:
     al_vendedor = client.get("/api/devoluciones", params={"estado_logistico": "entregado_al_vendedor"}).json()
     check([i["claim_id"] for i in al_vendedor["items"]] == ["envio-1001"], "FULL no es 'Entregado al vendedor'")
     check({i["claim_id"] for i in client.get("/api/devoluciones").json()["items"]} == {"envio-1002"}, "default En camino")
-    check(client.get("/api/devoluciones", params={"estado_logistico": "todos", "devolucion_fisica": "todas", "vencimiento": "sin_fecha"}).json()["total"] == 1,
+    check(all(client.get("/api/devoluciones", params={"estado_logistico": "todos", "devolucion_fisica": "todas", "vencimiento": v}).json()["total"] == 0
+              for v in ("hoy", "por_vencer", "vencido")),
           "los no entregados no tienen plazo")
     pack = client.get("/api/devoluciones/principal/envio-1002").json()
     check(pack["sku"] == "SKU-2A, SKU-2B" and pack["almacen"] == "CAUPLAS" and pack["numero_venta"] == "P2", pack)

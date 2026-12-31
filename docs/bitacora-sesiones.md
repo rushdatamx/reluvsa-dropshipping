@@ -3981,3 +3981,23 @@ falla, el concepto queda pendiente y visible.
 - **Pruebas:** `test_devoluciones_mediacion_nuestra.py` 29/29 (nueva); las demás suites de
   Devoluciones y de la cola en verde; build OK; botón, tarjeta y columna revisados en Chrome
   headless local con datos ficticios.
+
+## 2026-12-31 — Devoluciones: el filtro Vencimiento ya sirve para lo que está por vencer
+
+**Pedido (Gaby/Michelle, junta):** "el botón de fecha vencimiento se solicitó para filtrar las
+ventas por vencer, se tienen 3 días hábiles, no funciona".
+
+**Diagnóstico** (BD de prod en sólo lectura, sin GET nuevos a ML): el filtro daba 0 casos con
+cualquier opción. Usaba sólo fechas de reclamos abiertos (47, casi todas del comprador) y la
+pantalla abría en "En camino". Mario preguntó si ML no traía un campo de vencimiento, y **sí**:
+`due_date` de `return_review_ok` en el reclamo **cerrado** (69 de 976). El 2026-12-08 se había
+concluido que no existía; por eso `DIAS_REVISION` estaba en `None`. Comparado con la llegada de la
+pieza, equivale a 3 días hábiles con los feriados de ML. **Lección:** antes de decir "ML no lo
+manda", buscar el campo en TODOS los crudos guardados, no en un solo caso.
+
+**Cambios:** `limite_revision`, columnas `revision_fecha_limite` / `revision_atendida_en` (la
+migración las llena desde `raw_claim`), filtro hoy / por vencer / vencidos sin revisados, plazo del
+comprador aparte (Excel de 29 columnas), refresco de cerrados por revisar. Se eliminó `DIAS_REVISION`.
+
+**Aparte:** `test_envios_no_entregados.py` fallaba desde antes: sus datos de noviembre rebasaron el
+tope de 45 días. Ahora los topes se cuentan desde la fecha de los datos.

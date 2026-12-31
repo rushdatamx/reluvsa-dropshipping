@@ -23,7 +23,7 @@ export default function Devoluciones() {
   const [detalle, setDetalle] = useState(null);
   const [error, setError] = useState('');
   // campo null = el orden del backend: del más urgente (vencidos) al que le faltan más
-  // días, luego abiertos sin fecha y al final cerrados / No entregado.
+  // días, luego abiertos en turno de la otra parte y al final revisados / cerrados / No entregado.
   const [orden, setOrden] = useState({ campo: null, direccion: 'asc' });
   const { tablaRef, arrastrando, iniciarArrastre, anularClicTrasArrastre } = useArrastreTabla();
 
@@ -62,7 +62,9 @@ export default function Devoluciones() {
   };
   const filtro = (key, label, values) => <label className="text-sm text-gray-600">{label}
     <select className="ml-2 border rounded px-2 py-1 bg-white" value={filtros[key]}
-      onChange={(e) => setFiltros({ ...filtros, [key]: e.target.value })}>
+      onChange={(e) => setFiltros({ ...filtros, [key]: e.target.value,
+        // Lo que está por vencer ya llegó: el default «En camino» lo escondería.
+        ...(key === 'vencimiento' && e.target.value ? { estado_logistico: 'todos' } : {}) })}>
       {values.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
     </select>
   </label>;
@@ -178,7 +180,7 @@ export default function Devoluciones() {
       {filtro('almacen', 'Almacén', [['', 'Todos'], ...almacenes.map((a) => [a, a])])}
       {filtro('mediacion', 'Mediación', [['', 'Todas'], ['true', 'Con mediación'], ['false', 'Sin mediación'], ['cliente', 'Abierta por el cliente'], OPCION_NUESTRAS, ['mercado_libre', 'Abierta por Mercado Libre']])}
       {filtro('revision', 'Revisión', [['', 'Todos'], ['sin_revisar', 'Sin revisar'], ['revisado', 'Revisado (todos)'], ['revisado_incompleto', 'Revisado, falta foto o comentario'], ['completado', 'Completado']])}
-      {filtro('vencimiento', 'Vencimiento', [['', 'Todos'], ['24', 'Próximas 24 horas'], ['48', 'Próximas 48 horas'], ['72', 'Próximas 72 horas'], ['vencido', 'Vencidos'], ['sin_fecha', 'Sin fecha informada']])}
+      {filtro('vencimiento', 'Vencimiento', [['', 'Todos'], ['hoy', 'Vence hoy'], ['por_vencer', 'Por vencer'], ['vencido', 'Vencidos']])}
       <div className="flex flex-wrap items-center gap-2 text-sm text-gray-600">
         {[['revisado_desde', 'Revisado desde'], ['revisado_hasta', 'Revisado hasta']].map(([key, label]) => <label key={key}>{label}
           <input type="date" className="ml-2 border rounded px-2 py-1" value={filtros[key]} onChange={(e) => cambiarRevision({ [key]: e.target.value })} />
@@ -191,7 +193,7 @@ export default function Devoluciones() {
           className="rounded px-2 py-1 text-gray-500 hover:text-red-700">×</button>}
       </div>
     </div>
-    <p className="text-xs text-gray-500 mb-3">Plazo para responder informado por ML · Horario de Monterrey · Última consulta logística del conjunto: {data.logistica_consultada_en ? fecha(data.logistica_consultada_en) : 'Pendiente de consulta en uno o más casos'}. Refresco cada seis horas; cada caso muestra la fecha de sus datos.</p>
+    <p className="text-xs text-gray-500 mb-3">Fecha de vencimiento: plazo que da Mercado Libre para revisar la pieza devuelta o responder el reclamo (3 días hábiles desde que llega la pieza). El filtro Vencimiento muestra sólo casos sin revisar · Horario de Monterrey · Última consulta logística del conjunto: {data.logistica_consultada_en ? fecha(data.logistica_consultada_en) : 'Pendiente de consulta en uno o más casos'}. Refresco cada seis horas; cada caso muestra la fecha de sus datos.</p>
     <div className="flex flex-wrap items-center gap-4 text-sm mb-4"><strong>{data.total} casos en la tabla</strong>
       {data.ocultos_sin_devolucion > 0 && <button type="button" className="text-gray-500 underline hover:text-blue-700" onClick={() => setFiltros({ ...filtros, devolucion_fisica: 'todas' })}>{data.ocultos_sin_devolucion} sin devolución física ocultos · ver</button>}
       <button type="button" onClick={exportar} disabled={exportando || !data.total}
