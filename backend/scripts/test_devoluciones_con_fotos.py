@@ -203,7 +203,7 @@ try:
     check([f[col["# de mediación / envío"]] for f in filas[1:]] == ["302", "301", "303", "9"], "mismo orden que la lista")
     check(filas[1][col["Cuenta"]] == "NEREUS" and filas[2][col["Cuenta"]] == "RELUVSA", "RELUVSA/NEREUS")
     check(filas[1][col["Mediación reabierta por"]] == "NEREUS", "reabierta por NEREUS en la secundaria")
-    check(filas[2][col["Incidencia (motivo)"]] == "Producto dañado" and filas[2][col["Fotos"]] == 2, "incidencia y fotos")
+    check(filas[2][col["Motivo"]] == "Producto dañado" and filas[2][col["Fotos"]] == 2, "motivo y fotos")
     check(filas[2][col["Completa"]] == "Sí" and filas[2][col["Comentario"]] == "Pieza golpeada", "completa y comentario")
     check(isinstance(filas[2][col["Última foto"]], datetime) and filas[2][col["Última foto"]].hour == 9,
           "última foto en hora de Monterrey")

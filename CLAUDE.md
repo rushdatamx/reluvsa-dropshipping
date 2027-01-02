@@ -564,6 +564,10 @@ Convenciones:
 ### 📍 PRÓXIMA SESIÓN: en qué está el proyecto
 
 - **Devoluciones** — 📘 **antes de cualquier cambio leer `docs/devoluciones.md`** (guía interna).
+  ⭐ **2027-01-02 — Check «Incidencia»** por caso, junto a Revisado y Mediación; la explicación va en
+  el comentario. Tarjeta «Con incidencia», filtro, columna y Excel (30). 🔴 Es sólo una marca
+  (`incidencia_marcada`): no crea registros en el módulo Incidencias (lo ven los proveedores), no
+  cuenta para Completa y no es la «Incidencia logística» de ML. Ver `docs/devoluciones.md` §5l.
   ⭐ **2026-12-31 — La pestaña principal es «Mediaciones nuestras»** (`/devoluciones`,
   `vista=nuestras`): sólo las que abrió o reabrió RELUVSA/NEREUS, o marcadas; el resto en
   `/devoluciones/todas`. 🔴 No quitar las reaperturas (son casi todas) ni el aviso de plazos por

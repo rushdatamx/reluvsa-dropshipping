@@ -121,7 +121,12 @@ export default function DetalleDevolucion({ detalle, setDetalle, onCambio, setEr
           {!esEnvio(detalle) && <button disabled={saving} aria-pressed={detalle.mediacion_marcada} onClick={() => marcar('mediacion_marcada', !detalle.mediacion_marcada)}
             title="Marca interna para dar seguimiento. No abre la mediación en Mercado Libre."
             className={`border rounded px-3 py-2 text-sm ${detalle.mediacion_marcada ? 'border-reluvsa-black bg-[#FFFBE0] font-medium' : ''}`}>{detalle.mediacion_marcada ? 'Mediación ✓' : 'Mediación'}</button>}
+          <button disabled={saving} aria-pressed={detalle.incidencia_marcada} onClick={() => marcar('incidencia_marcada', !detalle.incidencia_marcada)}
+            title="Marca interna: la pieza o el caso tuvo un problema. Explícalo en el comentario."
+            className={`border rounded px-3 py-2 text-sm ${detalle.incidencia_marcada ? 'border-reluvsa-black bg-[#FFFBE0] font-medium' : ''}`}>{detalle.incidencia_marcada ? 'Incidencia ✓' : 'Incidencia'}</button>
         </div>
+        {detalle.incidencia_marcada && <p className="text-xs text-gray-600 mb-2">Incidencia marcada por {detalle.incidencia_marcada_usuario} · {fecha(detalle.incidencia_marcada_fecha)}
+          {detalle.incidencia_sin_comentario && <span role="status" className="block text-amber-700 font-medium">Describe la incidencia en el comentario y guárdalo.</span>}</p>}
         {!esEnvio(detalle) && <p className="text-xs text-gray-600 mb-2">
           {detalle.mediacion_nuestra
             ? `Mediación nuestra: ${mediacionNuestra(detalle)} · ${fecha(detalle.mediacion_nuestra_fecha)} · Último movimiento en ML: ${fecha(detalle.actualizado_ml)}`

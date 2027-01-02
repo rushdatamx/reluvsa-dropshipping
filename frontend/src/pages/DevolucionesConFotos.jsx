@@ -4,7 +4,7 @@ import { descargarEvidenciaDevolucion, detalleDevolucion, exportarDevolucionesCo
 import DetalleDevolucion from '../components/devoluciones/DetalleDevolucion';
 import PestanasDevoluciones from '../components/devoluciones/PestanasDevoluciones';
 import useArrastreTabla from '../components/devoluciones/useArrastreTabla';
-import { Completa, MEDIACION_POR, OPCION_NUESTRAS, esEnvio, fecha, iniciador, logistica, mostrar, reabridor, tipoCaso, vendedor } from '../components/devoluciones/formato';
+import { Completa, Incidencia, MEDIACION_POR, OPCIONES_INCIDENCIA, OPCION_NUESTRAS, esEnvio, fecha, iniciador, logistica, mostrar, reabridor, tipoCaso, vendedor } from '../components/devoluciones/formato';
 
 // Subsección «Con fotos» (2026-12-16): entra AUTOMÁTICAMENTE todo caso con al menos una
 // foto JPG/PNG activa subida desde el 16-dic. Universo propio: sin el corte de casos del
@@ -26,7 +26,7 @@ function Miniatura({ item, foto }) {
     : <span className="inline-block h-12 w-12 rounded border bg-gray-100" title={foto.nombre_original} />;
 }
 
-const FILTROS_INICIALES = { cuenta: '', almacen: '', tipo: '', motivo: '', mediacion: '', revisado: '', completa: '', foto_desde: '', foto_hasta: '', q: '' };
+const FILTROS_INICIALES = { cuenta: '', almacen: '', tipo: '', motivo: '', mediacion: '', revisado: '', completa: '', incidencia_marcada: '', foto_desde: '', foto_hasta: '', q: '' };
 
 export default function DevolucionesConFotos() {
   const [filtros, setFiltros] = useState(FILTROS_INICIALES);
@@ -86,6 +86,7 @@ export default function DevolucionesConFotos() {
       if (campo === 'origen') return tipoCaso(item);
       if (campo === 'mediacion') return esEnvio(item) ? '' : (item.mediacion ? 'Con mediación' : 'Sin mediación');
       if (campo === 'revisado') return item.revisado ? 'Revisado' : 'Sin revisar';
+      if (campo === 'incidencia_marcada') return item.incidencia_marcada ? 'Con incidencia' : 'Sin incidencia';
       if (campo === 'completa') return item.completa ? 'Completa' : 'Incompleta';
       return item[campo];
     };
@@ -121,11 +122,12 @@ export default function DevolucionesConFotos() {
       </label>
       {filtro('cuenta', 'Cuenta', [['', 'Todas'], ['principal', 'RELUVSA'], ['secundaria', 'NEREUS']])}
       {filtro('tipo', 'Tipo', [['', 'Todos'], ['reclamo', 'Reclamo'], ['no_entregado', 'No entregado']])}
-      {filtro('motivo', 'Incidencia', [['', 'Todas'], ...(data.motivos || []).map((m) => [m, m])])}
+      {filtro('motivo', 'Motivo', [['', 'Todos'], ...(data.motivos || []).map((m) => [m, m])])}
       {filtro('almacen', 'Almacén', [['', 'Todos'], ...(data.almacenes || []).map((a) => [a, a])])}
       {filtro('mediacion', 'Mediación', [['', 'Todas'], ['true', 'Con mediación'], ['false', 'Sin mediación'], ['cliente', 'Abierta por el cliente'], OPCION_NUESTRAS, ['mercado_libre', 'Abierta por Mercado Libre']])}
       {filtro('revisado', 'Revisado', [['', 'Todos'], ['true', 'Revisado'], ['false', 'Sin revisar']])}
       {filtro('completa', 'Completa', [['', 'Todas'], ['si', 'Completas'], ['no', 'Incompletas']])}
+      {filtro('incidencia_marcada', 'Incidencia', OPCIONES_INCIDENCIA)}
       {[['foto_desde', 'Foto desde'], ['foto_hasta', 'Foto hasta']].map(([key, label]) => <label key={key} className="text-sm text-gray-600">{label}
         <input type="date" className="ml-2 border rounded px-2 py-1" value={filtros[key]} onChange={(e) => setFiltros({ ...filtros, [key]: e.target.value })} />
       </label>)}
@@ -141,7 +143,7 @@ export default function DevolucionesConFotos() {
     <div ref={tablaRef} onMouseDown={iniciarArrastre} onClickCapture={anularClicTrasArrastre}
       className={`overflow-auto max-h-[75vh] bg-white rounded-lg border select-none ${arrastrando ? 'cursor-grabbing' : 'cursor-grab'}`}>
       <table className="min-w-full text-sm"><thead className="bg-gray-50 text-left"><tr>
-        {encabezado('Fotos', null)}{encabezado('# de mediación', 'numero_mediacion')}{encabezado('Cuenta', 'cuenta_ml')}{encabezado('Venta', 'numero_venta')}{encabezado('SKU', 'sku')}{encabezado('Unidades', 'unidades')}{encabezado('Incidencia', 'motivo')}{encabezado('Almacén', 'almacen')}{encabezado('Mediación', 'mediacion')}{encabezado('Estado logístico', 'estado_logistico')}{encabezado('Última foto', 'ultima_foto_en')}{encabezado('Revisión', 'revisado')}{encabezado('Completa', 'completa')}
+        {encabezado('Fotos', null)}{encabezado('# de mediación', 'numero_mediacion')}{encabezado('Cuenta', 'cuenta_ml')}{encabezado('Venta', 'numero_venta')}{encabezado('SKU', 'sku')}{encabezado('Unidades', 'unidades')}{encabezado('Motivo', 'motivo')}{encabezado('Almacén', 'almacen')}{encabezado('Mediación', 'mediacion')}{encabezado('Estado logístico', 'estado_logistico')}{encabezado('Última foto', 'ultima_foto_en')}{encabezado('Revisión', 'revisado')}{encabezado('Incidencia', 'incidencia_marcada')}{encabezado('Completa', 'completa')}
       </tr></thead><tbody>{itemsOrdenados.map((item) => <tr key={`${item.cuenta_ml}-${item.claim_id}`} className={`border-t hover:bg-gray-50 align-top ${arrastrando ? '' : 'cursor-pointer'}`} onClick={() => abrir(item)}>
         <td className="p-3"><div className="flex items-center gap-1">
           {item.fotos.slice(0, 3).map((f) => <Miniatura key={f.id} item={item} foto={f} />)}
@@ -160,6 +162,7 @@ export default function DevolucionesConFotos() {
         <td className="p-3">{logistica(item.estado_logistico)}</td>
         <td className="p-3 whitespace-nowrap">{fecha(item.ultima_foto_en)}<span className="block text-xs text-gray-500">{item.ultima_foto_por}</span></td>
         <td className="p-3">{item.revisado ? 'Revisado' : 'Sin revisar'}</td>
+        <td className="p-3 whitespace-nowrap"><Incidencia item={item} /></td>
         <td className="p-3 whitespace-nowrap"><Completa item={item} /></td>
       </tr>)}</tbody></table>
       {!data.items.length && <p className="p-6 text-gray-500">{hayFiltros ? 'No hay devoluciones con fotos para estos filtros.' : 'Aún no hay devoluciones con fotos desde el 16 de diciembre. Un caso aparece aquí en cuanto se le anexa una foto JPG o PNG.'}</p>}

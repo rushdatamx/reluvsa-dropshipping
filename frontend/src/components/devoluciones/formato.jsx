@@ -44,6 +44,13 @@ export const Completa = ({ item }) => item.completa
   : <span><span className="inline-block rounded bg-gray-200 px-1.5 py-0.5 text-xs font-medium text-gray-700">Incompleta</span>
       <span className="block text-xs text-gray-500 mt-1">Falta: {(item.faltantes || []).map((f) => FALTANTES[f] || f).join(' · ')}</span></span>;
 
+// Check «Incidencia» del equipo (no es la incidencia logística de ML); se explica en el comentario.
+export const Incidencia = ({ item }) => item.incidencia_marcada
+  ? <span><span className="inline-block rounded bg-red-100 px-1.5 py-0.5 text-xs font-semibold text-red-800">Con incidencia</span>
+      {item.incidencia_sin_comentario && <span className="block text-xs text-amber-700 mt-1">Falta comentario</span>}</span>
+  : '—';
+export const OPCIONES_INCIDENCIA = [['', 'Todas'], ['true', 'Con incidencia'], ['false', 'Sin incidencia']];
+
 export const mostrar = (value) => value === null || value === undefined || value === '' ? 'Sin dato' : value;
 
 // "reluvsa" (valor interno) = el vendedor de esa cuenta: principal RELUVSA, secundaria NEREUS.

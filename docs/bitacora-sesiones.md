@@ -4020,3 +4020,19 @@ pieza se revisa antes de reabrir. **Decisión de Mario:** dejar lo demás en otr
 **Cambios:** `vista=nuestras` en listado y Excel, `otras_por_atender` (aviso con enlace), ruta
 `/devoluciones/todas` y subelemento «Todas» en el menú. Sin cambios de esquema ni de sincronización.
 Probado en pantalla con datos de prueba y con todas las suites de Devoluciones.
+
+## 2027-01-02 — Devoluciones: check «Incidencia» por caso
+
+**Pedido** de Gaby y Michelle: un botón de incidencias para cada venta, sólo de check, junto a
+Revisado y Completado, con la explicación en los comentarios.
+
+**Diagnóstico** (prod, sólo lectura): 243 casos visibles, 46 revisados y 47 con comentario; casi
+todos dicen que la pieza llegó bien y sólo unos pocos cuentan un problema. La palabra «incidencia»
+ya se usaba para la logística de ML, para el motivo en «Con fotos» y para el módulo Incidencias.
+
+**Decisiones de Mario:** no crear registros en el módulo Incidencias, avisar sin bloquear si falta
+el comentario y que los casos anteriores los marque el equipo.
+
+**Cambios:** columnas `incidencia_marcada*`, PATCH, filtro en las dos listas, tarjeta, columna en los
+dos Excel (30 y 22) y «Incidencia (motivo)» renombrada a «Motivo». Sin cambios de sincronización ni
+llamadas a ML. Probado con todas las suites de Devoluciones y en pantalla con datos de prueba.

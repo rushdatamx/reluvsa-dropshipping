@@ -57,6 +57,7 @@ class Seguimiento(BaseModel):
     revisado: Optional[bool] = None
     comentario: Optional[str] = None
     mediacion_marcada: Optional[bool] = None
+    incidencia_marcada: Optional[bool] = None
 
     class Config:
         extra = "forbid"
@@ -150,6 +151,10 @@ def _caso(conn, cuenta, claim_id):
     item.pop("raw_detail", None)
     item.update(estado_completa(item))
     item["mediacion_marcada"] = bool(item.get("mediacion_marcada"))
+    # Check «Incidencia» (Gaby y Michelle, 2027-01-02): marca interna; el detalle va en el
+    # comentario. Distinta de estado_logistico="incidencia" (ML) y del módulo Incidencias.
+    item["incidencia_marcada"] = bool(item.get("incidencia_marcada"))
+    item["incidencia_sin_comentario"] = item["incidencia_marcada"] and not (item.get("comentario") or "").strip()
     item.update(mediacion_nuestra(item))
     item.update(calcular_vencimiento(item.get("origen"), item.get("estado_ml"), item.get("fecha_limite"),
                                      item.get("vencimiento_responsable"), item.get("revision_fecha_limite"),
@@ -283,6 +288,7 @@ def _resumen(items, revisado_desde=None, revisado_hasta=None):
             "sin_revisar": sum(not i["revisado"] for i in items),
             "completas": sum(bool(i["completa"]) for i in items),
             "incidencia": sum(i["estado_logistico"] == "incidencia" for i in items),
+            "incidencia_marcada": sum(i["incidencia_marcada"] for i in items),
             "revisadas_rango": sum(_revisado_en_rango(i, revisado_desde, revisado_hasta) for i in items),
             "revisadas_rango_desde": revisado_desde.isoformat() if revisado_desde else None,
             "revisadas_rango_hasta": revisado_hasta.isoformat() if revisado_hasta else None}
@@ -315,7 +321,7 @@ def listar(cuenta: Optional[str] = None, almacen: Optional[str] = None,
            completa: Optional[Literal["si", "no"]] = None,
            revision: Optional[REVISIONES] = None,
            revisado_desde: Optional[date] = None, revisado_hasta: Optional[date] = None,
-           vista: VISTAS = "todas"):
+           vista: VISTAS = "todas", incidencia_marcada: Optional[bool] = None):
     if fecha_desde and fecha_hasta and fecha_desde > fecha_hasta:
         raise HTTPException(422, "La fecha inicial debe ser anterior a la final")
     if revisado_desde and revisado_hasta and revisado_desde > revisado_hasta:
@@ -343,6 +349,7 @@ def listar(cuenta: Optional[str] = None, almacen: Optional[str] = None,
              and _coincide_mediacion_por(i, mediacion_por)
              and (completa is None or i["completa"] == (completa == "si"))
              and _coincide_revision(i, revision)
+             and (incidencia_marcada is None or i["incidencia_marcada"] == incidencia_marcada)
              and _coincide_estado_logistico(i, estado_logistico)
              and _en_rango(i, fecha_desde, fecha_hasta)
              and _revisado_en_rango(i, revisado_desde, revisado_hasta)]
@@ -399,7 +406,7 @@ COLUMNAS_EXCEL = ["Tipo", "Cuenta", "Venta", "Reclamo / envío", "SKU", "Almacé
                   "Estado del reclamo", "Devolución", "Mediación", "Mediación iniciada por",
                   "Mediación reabierta por", "Mediación nuestra", "Fecha mediación nuestra",
                   "Revisión", "Fecha de revisión", "Revisado por",
-                  "Comentario", "Completa",
+                  "Incidencia", "Comentario", "Completa",
                   "Unidades reclamadas", "Motivo", "Devolución física", "Fecha de solicitud"]
 
 
@@ -483,6 +490,7 @@ def _fila_excel(item, ahora):
         "Revisado" if item.get("revisado") else "Sin revisar",
         _fecha_revision_local(item) if item.get("revisado") else None,
         item.get("seguimiento_usuario") if item.get("revisado") else None,
+        "Sí" if item.get("incidencia_marcada") else "No",
         item.get("comentario"),
         _texto_completa(item),
         item.get("unidades_reclamadas"),
@@ -504,7 +512,7 @@ def exportar_excel(cuenta: Optional[str] = None, almacen: Optional[str] = None,
                    completa: Optional[Literal["si", "no"]] = None,
                    revision: Optional[REVISIONES] = None,
                    revisado_desde: Optional[date] = None, revisado_hasta: Optional[date] = None,
-                   vista: VISTAS = "todas"):
+                   vista: VISTAS = "todas", incidencia_marcada: Optional[bool] = None):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
     from openpyxl.utils import get_column_letter
@@ -512,7 +520,8 @@ def exportar_excel(cuenta: Optional[str] = None, almacen: Optional[str] = None,
                    estado_logistico=estado_logistico, fecha_desde=fecha_desde, fecha_hasta=fecha_hasta,
                    vencimiento=vencimiento, tipo=tipo, devolucion_fisica=devolucion_fisica,
                    mediacion_por=mediacion_por, completa=completa, revision=revision,
-                   revisado_desde=revisado_desde, revisado_hasta=revisado_hasta, vista=vista)
+                   revisado_desde=revisado_desde, revisado_hasta=revisado_hasta, vista=vista,
+                   incidencia_marcada=incidencia_marcada)
     ahora = datetime.now(timezone.utc)
     libro = Workbook()
     hoja = libro.active
@@ -527,7 +536,7 @@ def exportar_excel(cuenta: Optional[str] = None, almacen: Optional[str] = None,
     for nombre in ("Fecha de vencimiento", "Plazo del comprador / ML", "Fecha mediación nuestra", "Fecha de revisión", "Fecha de solicitud"):
         for celda in hoja[get_column_letter(COLUMNAS_EXCEL.index(nombre) + 1)][1:]:
             celda.number_format = "dd/mm/yyyy hh:mm"
-    anchos = [13, 11, 20, 16, 18, 18, 18, 30, 24, 24, 14, 14, 30, 16, 20, 15, 20, 20, 26, 22, 12, 18, 26, 40, 30, 10, 34, 40, 18]
+    anchos = [13, 11, 20, 16, 18, 18, 18, 30, 24, 24, 14, 14, 30, 16, 20, 15, 20, 20, 26, 22, 12, 18, 26, 12, 40, 30, 10, 34, 40, 18]
     for i, ancho in enumerate(anchos, start=1):
         hoja.column_dimensions[get_column_letter(i)].width = ancho
     hoja.freeze_panes = "A2"
@@ -607,7 +616,7 @@ def listar_con_fotos(cuenta: Optional[str] = None, almacen: Optional[str] = None
                      mediacion_por: Optional[Literal["cliente", "vendedor", "mercado_libre"]] = None,
                      revisado: Optional[bool] = None, completa: Optional[Literal["si", "no"]] = None,
                      foto_desde: Optional[date] = None, foto_hasta: Optional[date] = None,
-                     q: Optional[str] = None):
+                     q: Optional[str] = None, incidencia_marcada: Optional[bool] = None):
     if foto_desde and foto_hasta and foto_desde > foto_hasta:
         raise HTTPException(422, "La fecha inicial debe ser anterior a la final")
     with get_db() as conn:
@@ -635,6 +644,7 @@ def listar_con_fotos(cuenta: Optional[str] = None, almacen: Optional[str] = None
              and _coincide_mediacion_por(i, mediacion_por)
              and (revisado is None or bool(i["revisado"]) == revisado)
              and (completa is None or i["completa"] == (completa == "si"))
+             and (incidencia_marcada is None or i["incidencia_marcada"] == incidencia_marcada)
              and (foto_desde is None or (dia_foto(i) is not None and dia_foto(i) >= foto_desde))
              and (foto_hasta is None or (dia_foto(i) is not None and dia_foto(i) <= foto_hasta))
              and (not q or _coincide_busqueda(i, q))]
@@ -646,9 +656,9 @@ def listar_con_fotos(cuenta: Optional[str] = None, almacen: Optional[str] = None
 
 
 COLUMNAS_EXCEL_FOTOS = ["Cuenta", "Tipo", "# de mediación / envío", "Venta", "SKU", "Título", "Unidades",
-                        "Incidencia (motivo)", "Almacén", "Mediación", "Mediación iniciada por",
+                        "Motivo", "Almacén", "Mediación", "Mediación iniciada por",
                         "Mediación reabierta por", "Estado del reclamo", "Estado logístico", "Fotos",
-                        "Última foto", "Subida por", "Revisión", "Comentario", "Completa",
+                        "Última foto", "Subida por", "Revisión", "Incidencia", "Comentario", "Completa",
                         "Fecha de solicitud"]
 
 
@@ -674,6 +684,7 @@ def _fila_excel_fotos(item):
         _fecha_local(item.get("ultima_foto_en")),
         item.get("ultima_foto_por"),
         "Revisado" if item.get("revisado") else "Sin revisar",
+        "Sí" if item.get("incidencia_marcada") else "No",
         item.get("comentario"),
         _texto_completa(item),
         _fecha_local(item.get("creado_ml")),
@@ -687,14 +698,15 @@ def exportar_con_fotos(cuenta: Optional[str] = None, almacen: Optional[str] = No
                        mediacion_por: Optional[Literal["cliente", "vendedor", "mercado_libre"]] = None,
                        revisado: Optional[bool] = None, completa: Optional[Literal["si", "no"]] = None,
                        foto_desde: Optional[date] = None, foto_hasta: Optional[date] = None,
-                       q: Optional[str] = None):
+                       q: Optional[str] = None, incidencia_marcada: Optional[bool] = None):
     """Mismos filtros y mismo orden que la subsección. 🔴 `def`, no `async def` (§8.API)."""
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
     from openpyxl.utils import get_column_letter
     datos = listar_con_fotos(cuenta=cuenta, almacen=almacen, tipo=tipo, motivo=motivo,
                              mediacion=mediacion, mediacion_por=mediacion_por, revisado=revisado,
-                             completa=completa, foto_desde=foto_desde, foto_hasta=foto_hasta, q=q)
+                             completa=completa, foto_desde=foto_desde, foto_hasta=foto_hasta, q=q,
+                             incidencia_marcada=incidencia_marcada)
     libro = Workbook()
     hoja = libro.active
     hoja.title = "Con fotos"
@@ -707,7 +719,7 @@ def exportar_con_fotos(cuenta: Optional[str] = None, almacen: Optional[str] = No
     for nombre in ("Última foto", "Fecha de solicitud"):
         for celda in hoja[get_column_letter(COLUMNAS_EXCEL_FOTOS.index(nombre) + 1)][1:]:
             celda.number_format = "dd/mm/yyyy hh:mm"
-    anchos = [11, 13, 20, 20, 18, 40, 10, 34, 18, 15, 20, 20, 16, 16, 8, 18, 24, 12, 40, 30, 18]
+    anchos = [11, 13, 20, 20, 18, 40, 10, 34, 18, 15, 20, 20, 16, 16, 8, 18, 24, 12, 12, 40, 30, 18]
     for i, ancho in enumerate(anchos, start=1):
         hoja.column_dimensions[get_column_letter(i)].width = ancho
     hoja.freeze_panes = "A2"
@@ -733,7 +745,8 @@ def detalle(cuenta: str, claim_id: str):
 
 @router.patch("/{cuenta}/{claim_id}")
 def seguimiento(cuenta: str, claim_id: str, payload: Seguimiento, user: UserInfo = Depends(require_admin)):
-    if payload.revisado is None and payload.comentario is None and payload.mediacion_marcada is None:
+    if all(v is None for v in (payload.revisado, payload.comentario,
+                               payload.mediacion_marcada, payload.incidencia_marcada)):
         raise HTTPException(400, "Indica una marca o un comentario para actualizar")
     comentario = None
     if payload.comentario is not None:
@@ -750,6 +763,11 @@ def seguimiento(cuenta: str, claim_id: str, payload: Seguimiento, user: UserInfo
             conn.execute("""UPDATE ml_devoluciones SET mediacion_marcada=?, mediacion_marcada_usuario=?,
                 mediacion_marcada_fecha=? WHERE cuenta_ml=? AND claim_id=?""",
                 (int(payload.mediacion_marcada), user.email, ahora, cuenta, claim_id))
+        if payload.incidencia_marcada is not None:
+            # Sólo la marca: no crea registros en `incidencias` (los ven los proveedores).
+            conn.execute("""UPDATE ml_devoluciones SET incidencia_marcada=?, incidencia_marcada_usuario=?,
+                incidencia_marcada_fecha=? WHERE cuenta_ml=? AND claim_id=?""",
+                (int(payload.incidencia_marcada), user.email, ahora, cuenta, claim_id))
         if payload.revisado is not None:
             conn.execute("""UPDATE ml_devoluciones SET revisado=?, seguimiento_usuario=?, seguimiento_fecha=?
                 WHERE cuenta_ml=? AND claim_id=?""",
