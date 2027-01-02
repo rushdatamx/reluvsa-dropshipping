@@ -15,7 +15,7 @@ llena una **copia de la plantilla de carga de Seller Central** (categoría Autop
 | | Mercado Libre | Amazon |
 |---|---|---|
 | Pieza → filas | 1 pieza = N publicaciones (una por compatibilidad) | **1 pieza = 1 ficha** (SKU único; Amazon prohíbe fichas duplicadas) |
-| Compatibilidades | En el título de cada publicación | En título, `compatibility_options` (3), viñeta 1, descripción y keywords |
+| Compatibilidades | En el título de cada publicación | En título, viñetas, `compatibility_options` (3), keywords y, si no caben, descripción |
 | Archivo | Lo genera el portal (39 columnas fijas) | **Copia de la plantilla de Gaby**: trae una fila oculta `settings=` ligada a la cuenta y fechada |
 | Columnas | Por posición | **Por clave de atributo** (fila 5), nunca por posición |
 | Título | ≤ 60 | **≤ 75** |
@@ -49,7 +49,7 @@ llena una **copia de la plantilla de carga de Seller Central** (categoría Autop
 | `model_number`, `part_number` | SKU |
 | `main_product_image_locator` + `other_…_1..8` | Fotos validadas (máx. 9) |
 | `product_description` | ≤ 2,000 |
-| `bullet_point#1..5` | 5 viñetas ≤ 250 |
+| `bullet_point#1..5` | Compatibilidades, 1 a 5 viñetas ≤ 250 |
 | `generic_keyword` | ≤ 250 **bytes UTF-8**, sin palabras del título, años ni cilindradas |
 | `oem_equivalent_part_number#1..5` | OEM (no equivalencias de competencia) |
 | `auto_part_position#1..2` | Posición mapeada a los valores válidos; sin mapeo → vacío |
@@ -62,20 +62,25 @@ llena una **copia de la plantilla de carga de Seller Central** (categoría Autop
 
 ## Reglas de texto (no romper)
 
-1. **Título** — cascada, nunca se recorta texto: `Producto Marca para Armadora Modelo años …`
-   (armadora principal; **cada modelo con sus propios años**, compartidos sólo si todos
-   coinciden; motor sólo con un modelo) → sin marca → con alias (`ALIAS_PRODUCTO*`) → sin
-   armadora. Si nada cabe en 75 → hoja «Por corregir». 🔴 Unir varios modelos bajo un solo rango
-   de años exagera la compatibilidad: no hacerlo.
+1. **Título** (regla de Gaby, 2027-01-02) — `Marca Producto Compatible para Armadora Modelo Motor Años`.
+   🔴 **La marca es siempre la primera palabra y nunca se quita.** Motor sin letras (`1.6`, no
+   `1.6L` ni `V6 3.5L`); sin cilindrada en el master (`V8`) se omite en el título y queda en la viñeta.
+   Entran todos los vehículos de la armadora principal que quepan; si ni uno cabe: alias
+   (`ALIAS_PRODUCTO*`) → sin armadora → sin años → sin motor → hoja «Por corregir». Nunca se recorta texto.
+   🔴 **Cada modelo con SUS motores y años** (`_versiones`): dos motores se juntan sólo si modelo y
+   años son idénticos. `Accord 2.2 2.3 1990-2002` prometería versiones que no existen.
 2. **Nada en MAYÚSCULAS** (Amazon lo prohíbe): `tipo_titulo` conserva tokens con dígitos, siglas,
    MixedCase y conectores en minúscula. Si > 70 % de las letras van en mayúscula, el texto
    completo pasa por `tipo_titulo`. Caracteres prohibidos `! $ ? _ { } ^ ¬ ¦` se eliminan.
-3. **Viñetas**: 1 compatibilidad (corta por entradas completas + "y N más (ver descripción)"),
-   2 número de parte + OEM, 3 especificaciones, 4 marca + garantía, 5 verificar vehículo. Nunca vacías.
-4. **Descripción** ≤ 2,000: producto/marca/número de parte → OEM → especificaciones →
-   compatibilidades → descripción base. Si no cabe, se recortan primero las compatibilidades;
-   si la base sola excede → 400. La descripción base de Amazon es propia (corta y neutra; sin
-   promociones ni contacto).
+3. **Viñetas: SÓLO compatibilidades** ("Compatible para …"), ≤ 250 cada una. Hasta 5 vehículos, uno
+   por viñeta; si son más, se empacan en orden sin cortar ninguno. Las que no se usan quedan
+   vacías (Amazon sólo exige la primera).
+4. **Descripción** ≤ 2,000, todo lo demás: producto/marca/número de parte → OEM → especificaciones →
+   garantía → aviso de verificar el vehículo (no se repite si la base ya lo trae) → "También
+   compatible para:" con lo que no cupo en viñetas → descripción base. Si la base no cabe → 400.
+   🔴 **Ningún vehículo se pierde en silencio:** las fichas que rebasan las viñetas van completas a la
+   hoja **«Revisar compatibilidades»** (SKU, Título, Vehículo, Dónde quedó: Viñetas / Descripción /
+   No cupo). Michelle decide qué quitar editando la hoja `Plantilla`. Esas fichas sí son publicables.
 5. **Paridad con ML**: precio, stock, marca y fotos salen con las mismas reglas que la
    plantilla de ML del mismo proveedor (KIMS en USD × tipo de cambio, GONHER/DIFIRSA sin stock,
    SPR `#N/A` sin precio…).
@@ -99,7 +104,12 @@ registradas en la plantilla y de fichas «Exento de GTIN». Historial con column
 ## Línea base (masters locales + plantilla real, 2026-12-16)
 
 KIMS 4,851 fichas (1 por corregir, 1,654 EAN) · GONHER 859 (833 UPC) · VAZLO 5,089 ·
-DIFIRSA 851 · SPR 5,467. Todos los títulos ≤ 75. Regresión: `test_publicaciones_amazon.py` 74/74.
+DIFIRSA 851 · SPR 5,467.
+
+**Regla de título 2027-01-02** (25,350 fichas; AG sin medir porque sus masters locales no traen
+stock; KG y CAUPLAS con stock ficticio): 0 títulos > 75, 0 sin la marca al inicio, 5 por corregir
+(KG 3, KIM 2). Rebasan las 5 viñetas 445 fichas; en 118 hay vehículos que tampoco caben en la
+descripción (9,258 vehículos, la mitad de GONHER). Regresión: `test_publicaciones_amazon.py` 90/90.
 
 ## Riesgos y pendientes
 
@@ -110,4 +120,7 @@ DIFIRSA 851 · SPR 5,467. Todos los títulos ≤ 75. Regresión: `test_publicaci
 - Fila de ejemplo 6 y hoja «Imágenes» sin imágenes tras escribir: revisar en el piloto.
 - Cruce «ya publicado» contra el inventario de Amazon (fase 2); tabla línea → nodo; Kits VAZLO;
   confirmar la comisión real de Automotriz.
+- ⚠️ **Error abierto en Mercado Libre (no en Amazon):** `generador_plantilla._cilindrada` lee `10.8` como
+  `0.8`. Afecta títulos de motores diésel grandes en 64 SKU (KG 52, SPR 7, CAUPLAS 4, VAZLO 1).
+  Amazon usa su propia expresión. Pendiente de que Mario decida corregirlo.
 - **Siguiente paso: piloto con Gaby de ≤ 15 fichas** y leer el informe de procesamiento.

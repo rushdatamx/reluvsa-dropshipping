@@ -19,7 +19,7 @@ Estructura de la hoja `Plantilla` (medida sobre la plantilla real, 2026-11-26):
 """
 import re
 from dataclasses import dataclass, field
-from typing import Dict, List
+from typing import Dict, List, Tuple
 
 import openpyxl
 
@@ -28,6 +28,7 @@ FILA_ETIQUETAS = 4
 FILA_CLAVES = 5
 FILA_DATOS = 8
 HOJA_POR_CORREGIR = "Por corregir (no subir)"
+HOJA_REVISAR = "Revisar compatibilidades"
 TIPO_PRODUCTO = "AUTO_PART"
 
 # Claves (sin marketplace/idioma) que debe traer cualquier versión de la plantilla.
@@ -121,12 +122,15 @@ def _escribir_fila(ws, numero, valores: Dict[str, object], columnas: Dict[str, i
 
 
 def escribir_amazon(filas: List[Dict[str, object]], ruta_plantilla, destino,
-                    por_corregir: List[Dict[str, object]] = ()) -> int:
+                    por_corregir: List[Dict[str, object]] = (),
+                    revision: List[Tuple[str, str, str, str]] = ()) -> int:
     """Llena una COPIA de la plantilla desde la fila 8, por clave de atributo.
 
     `filas` y `por_corregir` son dicts {clave_base: valor}. Las filas 1–7, las
     hojas ocultas, los nombres definidos y las validaciones se conservan.
     Las fichas por corregir van a una hoja aparte que Gaby revisa y NO sube.
+    `revision`: (SKU, título, vehículo, dónde quedó) de las fichas cuyos vehículos no
+    caben en las 5 viñetas; esas fichas SÍ van en `Plantilla`.
     """
     plantilla = leer_plantilla(ruta_plantilla)
     wb = openpyxl.load_workbook(ruta_plantilla)
@@ -151,6 +155,19 @@ def escribir_amazon(filas: List[Dict[str, object]], ruta_plantilla, destino,
     for n, valores in enumerate(por_corregir, 4):
         _escribir_fila(hoja, n, valores, plantilla.columnas)
     hoja.freeze_panes = "A4"
+
+    if HOJA_REVISAR in wb.sheetnames:
+        del wb[HOJA_REVISAR]
+    hoja = wb.create_sheet(HOJA_REVISAR)
+    hoja.append(["Vehículos de las fichas que no caben en las 5 viñetas. «No cupo» = no sale en la ficha. "
+                 "Para quitar o cambiar alguno, edita la ficha en la hoja Plantilla; esta hoja no se sube."])
+    hoja.append(["SKU", "Título", "Vehículo", "Dónde quedó"])
+    for fila in revision:
+        hoja.append(list(fila))
+    hoja.auto_filter.ref = f"A2:D{max(hoja.max_row, 2)}"
+    hoja.freeze_panes = "A3"
+    for letra, ancho in (("A", 22), ("B", 75), ("C", 50), ("D", 14)):
+        hoja.column_dimensions[letra].width = ancho
 
     wb.active = wb.sheetnames.index(HOJA)
     wb.save(destino)

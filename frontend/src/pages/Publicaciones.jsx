@@ -390,6 +390,7 @@ export default function Publicaciones() {
               ['SKU únicos', analisis.sku_unicos ?? analisis.total_catalogo, ''],
               ['Fichas a generar', analisis.fichas_estimadas ?? 0, 'text-success font-bold'],
               ['Por corregir (título > 75)', analisis.por_corregir ?? 0, 'text-reluvsa-red'],
+              ['Compatibilidades por revisar', analisis.por_revisar ?? 0, 'text-reluvsa-red'],
               ['Con código de barras', analisis.con_gtin ?? 0, 'text-success'],
               ['Exento de GTIN', analisis.sin_gtin ?? 0, ''],
               ['Sin precio', analisis.sin_precio ?? 0, ''],
@@ -416,10 +417,14 @@ export default function Publicaciones() {
           {esAmazon && (
             <div className="mb-3 p-3 bg-notion-bg rounded-lg text-xs text-notion-text-secondary space-y-1">
               <p><strong>Amazon genera una ficha por SKU</strong> (el SKU no se puede repetir y las fichas
-                duplicadas están prohibidas). Las compatibilidades van en la ficha: título (≤ 75 caracteres),
-                Opciones de compatibilidad, viñetas, descripción y palabras clave.</p>
-              <p>Los títulos que no caben sin recortar modelo, motor o años van a la hoja
-                «Por corregir (no subir)» del mismo archivo. Todavía no se cruza contra lo ya publicado en Amazon.</p>
+                duplicadas están prohibidas). El título admite 75 caracteres: marca + producto +
+                «Compatible para» + vehículo + motor + años. Las 5 viñetas llevan sólo compatibilidades
+                y la descripción todo lo demás.</p>
+              <p>Si los vehículos no caben en las viñetas, siguen en la descripción. La hoja
+                «Revisar compatibilidades» lista esas fichas y dónde quedó cada vehículo
+                {(analisis.vehiculos_sin_lugar ?? 0) > 0
+                  ? ` (${analisis.vehiculos_sin_lugar.toLocaleString('es-MX')} no cupieron en la ficha)` : ''}.
+                Los títulos que no caben van a «Por corregir (no subir)». Todavía no se cruza contra lo ya publicado en Amazon.</p>
             </div>
           )}
 
@@ -704,7 +709,7 @@ export default function Publicaciones() {
 
           {esAmazon ? (
             <Campo label="Descripción base (Amazon)"
-                   hint={`Va al final de cada ficha. Amazon admite 2,000 caracteres en total: si no cabe, se recortan primero las compatibilidades. Sin promociones ni datos de contacto. ${amazonCfg.descripcion_base.length.toLocaleString('es-MX')} caracteres.`}>
+                   hint={`Va al final de cada ficha. Amazon admite 2,000 caracteres en total: si no cabe, se recortan primero las compatibilidades que no entraron en las viñetas. Sin promociones ni datos de contacto. ${amazonCfg.descripcion_base.length.toLocaleString('es-MX')} caracteres.`}>
               <textarea rows={4} className={`${inputCls} font-mono text-xs`}
                         value={amazonCfg.descripcion_base}
                         onChange={(e) => setAmazonCfg({ ...amazonCfg, descripcion_base: e.target.value })} />

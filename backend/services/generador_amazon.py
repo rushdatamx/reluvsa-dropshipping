@@ -10,8 +10,14 @@ Contrato completo: docs/amazon-publicaciones-masivas.md. Reglas que no se rompen
 - Precio, stock, marca y fotos salen IGUAL que en la plantilla de ML (misma pieza, mismo
   `calcular_precio`, misma conversión USD de KIMS); sólo cambia la comisión (15 % default).
   Precio incalculable -> celda vacía, nunca 0.
-- Título ≤ 75 con la cascada de ML: nunca se recorta modelo, motor, años ni palabras. Si
-  no cabe, la ficha va a "Por corregir".
+- Título ≤ 75: "Marca Producto Compatible para Armadora Modelo Motor Años" (pedido de Gaby
+  2027-01-02). 🔴 La marca SIEMPRE es la primera palabra; el motor va sin letras (1.6).
+  Nunca se recorta texto: si no cabe, la ficha va a "Por corregir".
+- Viñetas: SÓLO compatibilidades. Lo demás (número de parte, OEM, especificaciones,
+  garantía) va en la descripción. Los vehículos que no quepan se listan en la hoja
+  "Revisar compatibilidades": ninguno se pierde en silencio.
+- 🔴 Dos motores sólo se juntan si modelo y años son idénticos: unir "2.2 1990-1997" y
+  "2.3 1998-2002" prometería versiones que no existen.
 - Nada en MAYÚSCULAS sostenidas (Amazon lo prohíbe; VAZLO y SPR vienen así).
 - Marca = la del proveedor (decisión de Mario 2026-12-16); GTIN del master sólo si su
   dígito verificador es válido, si no "Exento de GTIN".
@@ -24,7 +30,7 @@ from typing import Dict, List, Optional, Tuple
 
 from services.generador_plantilla import (
     ALIAS_PRODUCTO, ALIAS_PRODUCTO_AG, ALIAS_PRODUCTO_CAUPLAS, ALIAS_PRODUCTO_SPR,
-    ALIAS_PRODUCTO_VAZLO, FilaPublicacion, _cilindrada,
+    ALIAS_PRODUCTO_VAZLO, FilaPublicacion,
 )
 from services.precio_publicacion import ParametrosPrecio, calcular_precio
 
@@ -58,6 +64,9 @@ AJUSTE_UNIVERSAL = "Ajuste universal"
 EXENTO_GTIN = "Exento de GTIN"
 
 _PROHIBIDOS = re.compile(r"[!$?_{}^¬¦]")
+# La de ML (`generador_plantilla._cilindrada`) lee "12.7" como "2.7": aquí va completa.
+_CILINDRADA = re.compile(r"(?<![\d.,])(\d{1,2})[.,](\d)")
+_AVISO_VEHICULO = "Verifica año, modelo y motor de tu vehículo antes de comprar."
 _RUIDO_KEYWORD = re.compile(r"\d{4}(-\d{4})?|\d[.,]\dl?")
 _CONECTORES = {"para", "de", "del", "con", "y", "e", "o", "u", "la", "el", "los", "las",
                "en", "a", "al", "por", "sin"}
@@ -97,6 +106,8 @@ class FichaAmazon:
     compat_opciones: List[str]
     universal: bool = False
     imagenes: List[str] = field(default_factory=list)
+    # [(vehículo, "Viñetas" | "Descripción" | "No cupo")], sólo si rebasa las 5 viñetas.
+    revision: List[Tuple[str, str]] = field(default_factory=list)
     motivo: str = ""                     # vacío = publicable; si no, va a "Por corregir"
 
 
@@ -154,6 +165,11 @@ def sin_mayusculas(texto) -> str:
 def _cortar_por_items(prefijo: str, items: List[str], limite: int, sep: str = ", ",
                       sufijo_faltan: str = " y {n} más") -> str:
     """prefijo + items completos que quepan (+ 'y N más'); nunca corta un item."""
+    return _cortar(prefijo, items, limite, sep, sufijo_faltan)[0]
+
+
+def _cortar(prefijo, items, limite, sep=", ", sufijo_faltan=" y {n} más") -> Tuple[str, int]:
+    """Como `_cortar_por_items`, pero también dice cuántos items cupieron."""
     usados = []
     for i, item in enumerate(items):
         faltan = len(items) - (len(usados) + 1)
@@ -163,9 +179,10 @@ def _cortar_por_items(prefijo: str, items: List[str], limite: int, sep: str = ",
             break
         usados.append(item)
     if not usados:
-        return ""
+        return "", 0
     faltan = len(items) - len(usados)
-    return prefijo + sep.join(usados) + (sufijo_faltan.format(n=faltan) if faltan else "")
+    return (prefijo + sep.join(usados) + (sufijo_faltan.format(n=faltan) if faltan else ""),
+            len(usados))
 
 
 # --------------------------------------------------------------------------- GTIN
@@ -188,6 +205,11 @@ def gtin(valor) -> Tuple[str, str]:
 
 
 # --------------------------------------------------------------------------- datos de la pieza
+def _cilindrada(motor) -> str:
+    m = _CILINDRADA.search(str(motor or ""))
+    return f"{m.group(1)}.{m.group(2)}" if m else ""
+
+
 def _compat(pieza: dict, c: dict) -> dict:
     """Normaliza una compatibilidad de cualquier master a un solo formato."""
     armadora = c.get("armadora") or c.get("marca") or ""
@@ -226,6 +248,21 @@ def _texto_vehiculo(llave, tramos, con_motor=True) -> str:
     return " ".join(x for x in (armadora, modelo, motor if con_motor else "", _rangos(tramos)) if x)
 
 
+def _versiones(vehiculos) -> "OrderedDict":
+    """(armadora, modelo, años) -> motores. 🔴 Sólo junta motores con años idénticos."""
+    grupos = OrderedDict()
+    for (armadora, modelo, motor), tramos in vehiculos.items():
+        motores = grupos.setdefault((armadora, modelo, _rangos(tramos)), [])
+        if motor and motor not in motores:
+            motores.append(motor)
+    return grupos
+
+
+def _textos_versiones(versiones) -> List[str]:
+    return [" ".join(x for x in (armadora, modelo, "/".join(motores), anios) if x)
+            for (armadora, modelo, anios), motores in versiones.items()]
+
+
 def _alias(producto: str, formato: str) -> str:
     tablas = {"master_vazlo": ALIAS_PRODUCTO_VAZLO, "master_cauplas": ALIAS_PRODUCTO_CAUPLAS,
               "master_ag": ALIAS_PRODUCTO_AG, "master_spr": ALIAS_PRODUCTO_SPR}
@@ -249,53 +286,51 @@ def titulo_amazon(producto: str, marca: str, compats: List[dict], formato: str =
     producto = tipo_titulo(producto)
     alias = tipo_titulo(_alias(producto, formato))
     marca = _limpiar(marca)
-    if any(c["universal"] for c in compats) and not _vehiculos(compats):
-        intentos = [f"{producto} {marca} Universal", f"{producto} Universal", f"{alias} Universal"]
-        return next(((t, t) for t in (" ".join(x.split()) for x in intentos)
-                     if len(t) <= limite and not _repite(t)), (None, intentos[0]))
-    vehiculos = _vehiculos(compats)
-    if not vehiculos:
-        t = " ".join(f"{producto} {marca}".split())
-        return (t, t) if len(t) <= limite else (None, t)
-    # Armadora principal: la de más compatibilidades; sus modelos, del más frecuente al menos.
-    por_armadora = Counter(a for (a, _m, _mo) in vehiculos for _ in vehiculos[(a, _m, _mo)])
-    armadora = por_armadora.most_common(1)[0][0]
-    modelos = OrderedDict()
-    for (a, modelo, motor), tramos in vehiculos.items():
-        if a == armadora:
-            modelos.setdefault(modelo, {"tramos": [], "motores": []})
-            modelos[modelo]["tramos"] += tramos
-            if motor and motor not in modelos[modelo]["motores"]:
-                modelos[modelo]["motores"].append(motor)
-    orden = sorted(modelos, key=lambda m: -len(modelos[m]["tramos"]))
-
-    def armar(prod, con_marca, k, con_motor, con_armadora=True):
-        elegidos = orden[:k]
-        anios = [_rangos(modelos[m]["tramos"]) for m in elegidos]
-        motor = (modelos[elegidos[0]]["motores"][0]
-                 if con_motor and k == 1 and len(modelos[elegidos[0]]["motores"]) == 1 else "")
-        # 🔴 Cada modelo con SUS años: "Touareg Passat 1996-2011" prometería años que
-        # un modelo no tiene. Sólo se comparten si todos los modelos coinciden.
-        if len(set(anios)) == 1:
-            vehiculo = " ".join(elegidos + ([motor] if motor else []) + [anios[0]])
-        else:
-            vehiculo = " ".join(f"{m} {a}" for m, a in zip(elegidos, anios))
-        partes = [prod, marca if con_marca else "", "para", armadora if con_armadora else "", vehiculo]
-        return " ".join(" ".join(x for x in partes if x).split())
-
-    candidato = armar(producto, True, 1, True)
     productos = [producto] + ([alias] if _norm(alias) != _norm(producto) else [])
+    cabe = lambda t: len(t) <= limite and not _repite(t)  # noqa: E731
+    versiones = _versiones(_vehiculos(compats))
+    if not versiones:
+        cola = "Universal" if any(c["universal"] for c in compats) else ""
+        intentos = [" ".join(f"{marca} {p} {cola}".split()) for p in productos]
+        return next(((t, t) for t in intentos if cabe(t)), (None, intentos[0]))
+
+    # Armadora principal: la de más versiones; sus modelos, del más frecuente al menos.
+    armadora = Counter(a for a, _m, _y in versiones).most_common(1)[0][0]
+    unidades = [(modelo, sorted({c for c in map(_cilindrada, motores) if c}, key=float), anios)
+                for (a, modelo, anios), motores in versiones.items() if a == armadora]
+    frecuencia = Counter(u[0] for u in unidades)
+    unidades.sort(key=lambda u: -frecuencia[u[0]])
+
+    def armar(prod, elegidas, con_motor=True, con_anios=True, con_armadora=True):
+        # 🔴 Cada modelo con SUS motores y años; sólo se comparten si todos coinciden.
+        sufijos = [" ".join((motores if con_motor else []) + ([anios] if con_anios and anios else []))
+                   for _m, motores, anios in elegidas]
+        if len(set(sufijos)) == 1:
+            modelos = list(OrderedDict.fromkeys(u[0] for u in elegidas))
+            vehiculo = " ".join(modelos + [sufijos[0]])
+        else:
+            partes, previo = [], None
+            for (modelo, _mo, _a), sufijo in zip(elegidas, sufijos):
+                partes.append(sufijo if modelo == previo else f"{modelo} {sufijo}")
+                previo = modelo
+            vehiculo = " ".join(partes)
+        return " ".join(f"{marca} {prod} Compatible para {armadora if con_armadora else ''} {vehiculo}".split())
+
     for prod in productos:
-        for con_marca in ([True, False] if marca else [False]):
-            for k in range(len(orden), 0, -1):
-                for con_motor in ([True, False] if k == 1 else [False]):
-                    t = armar(prod, con_marca, k, con_motor)
-                    if len(t) <= limite and not _repite(t):
-                        return t, t
-    t = armar(productos[-1], False, 1, False, con_armadora=False)
-    if len(t) <= limite and not _repite(t):
-        return t, t
-    return None, candidato
+        for k in range(min(len(unidades), 12), 0, -1):       # más de 12 nunca caben en 75
+            t = armar(prod, unidades[:k])
+            if cabe(t):
+                return t, t
+    # Con un solo vehículo se sacrifica, en orden: armadora, años, motor. La marca nunca.
+    for opciones in ({"con_armadora": False}, {"con_anios": False},
+                     {"con_anios": False, "con_armadora": False},
+                     {"con_motor": False}, {"con_motor": False, "con_armadora": False},
+                     {"con_motor": False, "con_anios": False, "con_armadora": False}):
+        for prod in productos:
+            t = armar(prod, unidades[:1], **opciones)
+            if cabe(t):
+                return t, t
+    return None, armar(producto, unidades[:1])
 
 
 def _especificaciones(pieza: dict) -> List[str]:
@@ -336,7 +371,7 @@ def _oems(pieza: dict) -> List[str]:
     vistos, resultado = set(), []
     for codigo in oems:
         codigo = _limpiar(codigo)
-        if codigo and codigo.strip("- ") and _norm(codigo) not in vistos:
+        if codigo and codigo.strip("-. ") and _norm(codigo) not in vistos:
             vistos.add(_norm(codigo))
             resultado.append(codigo)
     return resultado
@@ -382,21 +417,45 @@ def _keywords(titulo: str, piezas_texto: List[str], limite_bytes: int) -> str:
     return " ".join(palabras)
 
 
-def _descripcion(cabeza: List[str], compat_textos: List[str], base: str, limite: int) -> str:
+def _vinetas(textos: List[str]) -> Tuple[List[str], int]:
+    """(viñetas, cuántos vehículos cupieron). Hasta 5 vehículos van uno por viñeta;
+    si son más se empacan en orden. Nunca corta un vehículo."""
+    limite, maximo, prefijo = LIMITES_AMAZON["vineta"], LIMITES_AMAZON["vinetas"], "Compatible para "
+    if len(textos) <= maximo and all(len(prefijo + t) <= limite for t in textos):
+        return [prefijo + t for t in textos], len(textos)
+    vinetas, usados = [], 0
+    while usados < len(textos) and len(vinetas) < maximo:
+        texto, n = _cortar(prefijo, textos[usados:], limite, sufijo_faltan="")
+        if not n:
+            break
+        vinetas.append(texto)
+        usados += n
+    return vinetas, usados
+
+
+def _descripcion(intro: str, oems: List[str], especificaciones: List[str], garantia: str,
+                 sobrantes: List[str], base: str, limite: int) -> Tuple[str, int]:
+    """(descripción, cuántos vehículos sobrantes cupieron)."""
     base = base.strip()
-    fijo = "\n".join([x for x in cabeza if x] + ([base] if base else []))
-    if len(base) > limite:
+    aviso = "" if "verifica año" in base.casefold() else _AVISO_VEHICULO
+    if len(intro) + len(base) + 1 > limite:
         raise ValueError(f"La descripción base mide {len(base)} caracteres y Amazon admite "
-                         f"{limite}. Acórtala para generar la plantilla de Amazon.")
-    disponible = limite - len(fijo) - (2 if compat_textos else 0)
-    compat = _cortar_por_items("Compatible con: ", compat_textos, disponible, sep=", ",
-                               sufijo_faltan="… y {n} más")
-    partes = [x for x in cabeza if x] + ([compat] if compat else []) + ([base] if base else [])
-    texto = "\n".join(partes)
-    while len(texto) > limite and len(cabeza) > 1:
-        cabeza = cabeza[:-1]                  # se sacrifican las especificaciones del final
-        texto = "\n".join([x for x in cabeza if x] + ([compat] if compat else []) + ([base] if base else []))
-    return texto[:limite] if len(texto) > limite else texto
+                         f"{limite} en total. Acórtala para generar la plantilla de Amazon.")
+    libre = limite - len(intro) - (len(base) + 1 if base else 0)
+    textos = {}
+    for clave, texto in (("garantia", garantia), ("aviso", aviso)):
+        if texto and len(texto) + 1 <= libre:
+            textos[clave] = texto
+            libre -= len(texto) + 1
+    for clave, prefijo, items, sep in (("oem", "Números OEM: ", oems, ", "),
+                                       ("specs", "Especificaciones: ", especificaciones, "; ")):
+        texto = _cortar_por_items(prefijo, items, libre - 2, sep=sep)
+        if texto:
+            textos[clave] = texto + "."
+            libre -= len(texto) + 2
+    compat, n = _cortar("También compatible para: ", sobrantes, libre - 1, sufijo_faltan="… y {n} más")
+    orden = [intro] + [textos.get(c, "") for c in ("oem", "specs", "garantia", "aviso")] + [compat, base]
+    return "\n".join(x for x in orden if x), n
 
 
 # --------------------------------------------------------------------------- precio/stock/marca
@@ -434,7 +493,7 @@ def ficha_amazon(pieza: dict, cfg: ConfiguracionAmazon) -> FichaAmazon:
     vehiculos = _vehiculos(compats)
     universal = any(c["universal"] for c in compats) and not vehiculos
     titulo, candidato = titulo_amazon(producto, marca, compats, formato)
-    compat_textos = [_texto_vehiculo(k, t) for k, t in vehiculos.items()]
+    compat_textos = _textos_versiones(_versiones(vehiculos))
     especificaciones = _especificaciones(pieza)
     oems = _oems(pieza)
     lim = LIMITES_AMAZON
@@ -445,25 +504,23 @@ def ficha_amazon(pieza: dict, cfg: ConfiguracionAmazon) -> FichaAmazon:
         if p and p not in posiciones:
             posiciones.append(p)
 
-    v1 = ("Ajuste universal para múltiples vehículos." if universal else
-          _cortar_por_items("Compatible con: ", compat_textos, lim["vineta"],
-                            sufijo_faltan=" y {n} más (ver descripción)")
-          or "Compatible con múltiples vehículos (ver descripción).")
-    v2 = _cortar_por_items(f"Número de parte: {sku}. Números OEM: ", oems, lim["vineta"]) \
-        if oems else f"Número de parte: {sku}."
-    v3 = _cortar_por_items("Especificaciones: ", especificaciones, lim["vineta"], sep="; ",
-                           sufijo_faltan="") or f"Producto: {tipo_titulo(producto)}."
-    v4 = (f"Refacción nueva marca {marca}. Garantía de 2 meses con el vendedor." if marca
-          else "Refacción nueva. Garantía de 2 meses con el vendedor.")
-    v5 = "Verifica año, modelo y motor de tu vehículo antes de comprar."
-    vinetas = [v[:lim["vineta"]] for v in (v1, v2, v3, v4, v5)]
-
-    cabeza = [f"{tipo_titulo(producto)}" + (f" marca {marca}" if marca else "") + f". Número de parte: {sku}.",
-              ("Números OEM: " + ", ".join(oems) + ".") if oems else "",
-              ("Especificaciones: " + "; ".join(especificaciones) + ".") if especificaciones else ""]
+    vinetas, en_vinetas = _vinetas(compat_textos)
+    if not vinetas:
+        vinetas = ["Ajuste universal para múltiples vehículos." if universal else
+                   "Compatible con múltiples vehículos (ver descripción)."]
+    intro = f"{tipo_titulo(producto)}" + (f" marca {marca}" if marca else "") + f". Número de parte: {sku}."
     if universal:
-        cabeza.append("Ajuste universal.")
-    descripcion = _descripcion(cabeza, compat_textos, cfg.descripcion_base, lim["descripcion"])
+        intro += " Ajuste universal."
+    garantia = (f"Refacción nueva marca {marca}. " if marca else "Refacción nueva. ") \
+        + "Garantía de 2 meses con el vendedor."
+    descripcion, en_descripcion = _descripcion(intro, oems, especificaciones, garantia,
+                                               compat_textos[en_vinetas:], cfg.descripcion_base,
+                                               lim["descripcion"])
+    revision = []
+    if en_vinetas < len(compat_textos):
+        hasta = en_vinetas + en_descripcion
+        revision = [(t, "Viñetas" if i < en_vinetas else "Descripción" if i < hasta else "No cupo")
+                    for i, t in enumerate(compat_textos)]
 
     titulo_final = titulo or candidato
     keywords = _keywords(titulo_final, [_alias(producto, formato)] + oems + compat_textos,
@@ -482,7 +539,7 @@ def ficha_amazon(pieza: dict, cfg: ConfiguracionAmazon) -> FichaAmazon:
         oems=oems[:lim["oems"]], posiciones=posiciones[:lim["posiciones"]],
         compat_opciones=([] if universal else
                          [_texto_vehiculo(k, t, con_motor=False) for k, t in vehiculos.items()][:lim["compat"]]),
-        universal=universal, imagenes=[u for u in (pieza.get("imagenes") or []) if u], motivo=motivo,
+        universal=universal, imagenes=[u for u in (pieza.get("imagenes") or []) if u], revision=revision, motivo=motivo,
     )
 
 

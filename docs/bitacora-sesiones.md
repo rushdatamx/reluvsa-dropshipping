@@ -15,6 +15,7 @@
 
 | Sesión | Tema | Estado hoy |
 |---|---|---|
+| [2027-01-02 (b)](#2027-01-02-b--amazon-marca-primero-y-viñetas-de-compatibilidades) | Módulo 2: Amazon, título y viñetas | ✅ Implementado y probado localmente |
 | [2026-12-22 (b)](#2026-12-22-b--kits-vazlo-precio-y-stock-desde-las-piezas) | Módulo 2: Kits VAZLO con precio y stock | ✅ Implementado y probado localmente |
 | [2026-12-15 (c)](#2026-12-15-c--spr-desglosa-por-año-como-kims) | Módulo 2: SPR desglosa por año | ✅ Implementado y probado localmente |
 | [2026-12-15 (b)](#2026-12-15-b--kits-vazlo-dentro-del-portal) | Módulo 2 + Módulo 1: Kits VAZLO en el portal | ✅ Implementado y probado localmente |
@@ -4036,3 +4037,26 @@ el comentario y que los casos anteriores los marque el equipo.
 **Cambios:** columnas `incidencia_marcada*`, PATCH, filtro en las dos listas, tarjeta, columna en los
 dos Excel (30 y 22) y «Incidencia (motivo)» renombrada a «Motivo». Sin cambios de sincronización ni
 llamadas a ML. Probado con todas las suites de Devoluciones y en pantalla con datos de prueba.
+
+## 2027-01-02 (b) — Amazon: marca primero y viñetas de compatibilidades
+
+**Pedido de Gaby tras su primera prueba:** saber cuántos caracteres admite el título (75) y no perder
+vehículos; la marca como primera palabra con "Compatible para"; orden Marca + Producto + Vehículo +
+Motor sin letras; viñetas sólo con compatibilidades y todo lo demás en la descripción.
+
+**Diagnóstico** (25,350 fichas de 7 proveedores): la marca salía en medio en 25,105 y faltaba en 244;
+en 3,821 las compatibilidades no cabían en la única viñeta que las llevaba.
+
+**Decisiones de Mario:** los años se quedan al final del título; Michelle revisa en una hoja del Excel,
+no en una pantalla nueva.
+
+**Descartado:** juntar todos los motores de un modelo con un solo rango de años. Ahorraba espacio, pero
+`Accord 2.2 2.3 1990-2002` promete versiones que no existen.
+
+**Resultado:** 0 títulos > 75, 0 sin la marca al inicio, 0 vehículos perdidos, 5 títulos por corregir.
+445 fichas rebasan las viñetas y en 118 algún vehículo no cabe ni en la descripción: salen en la hoja
+«Revisar compatibilidades». Verificado con el generador real sobre los masters y con un Excel sobre la
+plantilla real de Gaby. AG no se midió (sus masters locales no traen stock).
+
+**Hallazgo aparte, sin corregir:** en Mercado Libre la cilindrada de dos dígitos se corta (`10.8` → `0.8`)
+en 64 SKU con motores diésel grandes. Contrato: `docs/amazon-publicaciones-masivas.md`.

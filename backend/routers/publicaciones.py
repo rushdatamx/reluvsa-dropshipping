@@ -490,6 +490,10 @@ def _analizar_amazon(perfil, ruta_cat, plantilla_amazon, imagenes_cauplas, image
             "fichas_estimadas": len(publicables), "publicaciones_estimadas": len(publicables),
             "faltantes": len(publicables), "variantes_faltantes": len(publicables),
             "por_corregir": len(por_corregir), "excluidas": len(excluidas),
+            # Fichas cuyos vehículos no caben en las 5 viñetas (hoja «Revisar compatibilidades»).
+            "por_revisar": sum(1 for f in publicables + por_corregir if f.revision),
+            "vehiculos_sin_lugar": sum(1 for f in publicables + por_corregir
+                                       for _v, donde in f.revision if donde == "No cupo"),
             "con_gtin": sum(1 for f in publicables if f.gtin_valor),
             "sin_gtin": sum(1 for f in publicables if not f.gtin_valor),
             "sin_precio": sum(1 for f in publicables if f.precio is None),
@@ -551,7 +555,8 @@ def _generar_amazon(perfil, codigo_bodega, catalogo, ruta_cat, plantilla_amazon,
         fd, destino = tempfile.mkstemp(suffix=".xlsx", dir=TMP_DIR)
         Path(destino).unlink(missing_ok=True)
         escribir_amazon([fila_plantilla(f, cfg) for f in publicables], ruta_pl, destino,
-                        [fila_plantilla(f, cfg) for f in por_corregir])
+                        [fila_plantilla(f, cfg) for f in por_corregir],
+                        [(f.sku, f.titulo, vehiculo, donde) for f in fichas for vehiculo, donde in f.revision])
     finally:
         ruta_pl.unlink(missing_ok=True)
 

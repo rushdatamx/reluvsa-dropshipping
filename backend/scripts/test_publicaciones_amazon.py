@@ -5,10 +5,13 @@ Fija:
 - la plantilla se valida y se llena por CLAVE de la fila 5 (aunque cambie el orden);
 - se conservan la fila `settings=`, hojas ocultas, nombres definidos y validaciones;
 - 🔴 UNA FICHA POR SKU, sin SKU repetidos;
-- título ≤ 75 sin recortar modelo/motor/años; si no cabe -> hoja "Por corregir";
+- título ≤ 75, 🔴 marca SIEMPRE primero, "Compatible para", motor sin letras; sin
+  recortar modelo/motor/años; si no cabe -> hoja "Por corregir";
+- motores de años distintos no se juntan; ningún vehículo se pierde en silencio:
+  viñetas + descripción + hoja "Revisar compatibilidades";
 - cada modelo del título con SUS años (no se prometen años de más);
 - nada en MAYÚSCULAS sostenidas, sin caracteres prohibidos;
-- 5 viñetas ≤ 250, descripción ≤ 2,000, palabras clave ≤ 250 bytes sin palabras del título;
+- viñetas ≤ 250 sólo con compatibilidades, descripción ≤ 2,000, palabras clave ≤ 250 bytes sin palabras del título;
 - GTIN sólo con dígito verificador válido; si no "Exento de GTIN";
 - precio None -> celda vacía, comisión dividida; stock None -> vacío;
 - endpoint: sin `marketplace` es ML (igual que antes), valor desconocido -> 400,
@@ -40,7 +43,7 @@ from routers import publicaciones as rp  # noqa: E402
 from routers.auth import require_admin  # noqa: E402
 from services import generador_amazon as ga  # noqa: E402
 from services.parser_catalogo import ResultadoCatalogo  # noqa: E402
-from services.plantilla_amazon import (FILA_DATOS, HOJA_POR_CORREGIR, clave_base, escribir_amazon,  # noqa: E402
+from services.plantilla_amazon import (FILA_DATOS, HOJA_POR_CORREGIR, HOJA_REVISAR, clave_base, escribir_amazon,  # noqa: E402
                                        leer_plantilla)
 from services.precio_publicacion import ParametrosPrecio, calcular_precio  # noqa: E402
 
@@ -177,22 +180,62 @@ check("título ≤ 75", all(len(f.titulo) <= 75 for f in pub), [f.titulo for f i
 check("título largo va a Por corregir", "LARGO-1" in {f.sku for f in pc} and len(por_sku["LARGO-1"].titulo) > 75)
 check("el candidato por corregir conserva el modelo completo",
       "Tornado Van Pickup Edicion Especial" in por_sku["LARGO-1"].titulo, por_sku["LARGO-1"].titulo)
-check("título KG con armadora principal", kg.titulo.startswith("Bomba de Agua") and "Chevrolet" in kg.titulo,
+check("título KG con armadora principal", kg.titulo.startswith("KeepOnGreen Bomba de Agua Compatible para Chevrolet "),
       kg.titulo)
 vz = por_sku["VZ-100"]
-check("varios modelos con años distintos: cada uno con SUS años",
-      "Accord 2003-2007" in vz.titulo and "Civic 2012-2015" in vz.titulo, vz.titulo)
+check("marca siempre es la primera palabra", all(f.titulo.startswith(f.marca + " ") for f in pub + pc),
+      [f.titulo for f in pub + pc])
+check("motor sin letras en el título", kg.titulo.endswith("Avalanche 5.3 2007-2012"), kg.titulo)
+
+
+def titulo(producto, compats, marca="VAZLO"):
+    return ga.titulo_amazon(producto, marca, [ga._compat({}, c) for c in compats])[0]
+
+
+t = titulo("Buje", [compat("HONDA", "ACCORD", "2.4L", 2003, 2007), compat("HONDA", "CIVIC", "1.8L", 2012, 2015)])
+check("varios modelos: cada uno con SU motor y SUS años",
+      t == "VAZLO Buje Compatible para Honda Accord 2.4 2003-2007 Civic 1.8 2012-2015", t)
+t = titulo("Buje", [compat("HONDA", "ACCORD", "2.2L", 1990, 1997), compat("HONDA", "ACCORD", "2.3L", 1998, 2002)])
+check("motores de años distintos no se juntan",
+      t == "VAZLO Buje Compatible para Honda Accord 2.2 1990-1997 2.3 1998-2002", t)
+t = titulo("Buje", [compat("HONDA", "ACCORD", "2.3L", 1998, 2002), compat("HONDA", "ACCORD", "3.0L", 1998, 2002)])
+check("motores con los mismos años sí se juntan", t == "VAZLO Buje Compatible para Honda Accord 2.3 3.0 1998-2002", t)
+t = titulo("Soporte", [compat("Kenworth", "T800", "12.7L", 1995, 2005)])
+check("cilindrada de dos dígitos completa", t == "VAZLO Soporte Compatible para Kenworth T800 12.7 1995-2005", t)
+t = titulo("Soporte", [compat("Ford", "F-100", "V8", 1960, 1967)])
+check("motor sin cilindrada se omite en el título", t == "VAZLO Soporte Compatible para Ford F-100 1960-1967", t)
+t = titulo("Manguera de Salida de Radiador Superior", [compat("Chevrolet", "Silverado 1500", "5.3L", 2007, 2012)])
+check("si no cabe se quita la armadora, nunca la marca", t is None or t.startswith("VAZLO "), t)
 check("sin MAYÚSCULAS sostenidas (VAZLO)", "BUJE" not in vz.titulo and "PUENTE" not in vz.descripcion,
       vz.titulo)
-check("especificación en mayúsculas se corrige", "Con Balero Incluido" in vz.vinetas[2],
-      vz.vinetas[2])
+check("especificación en mayúsculas se corrige", "Con Balero Incluido" in vz.descripcion,
+      vz.descripcion)
 check("posición mapeada a valor válido", vz.posiciones == ["Parte delantera izquierda"], vz.posiciones)
-check("5 viñetas ≤ 250", all(len(f.vinetas) == 5 and all(0 < len(v) <= 250 for v in f.vinetas) for f in pub))
-check("viñeta de compatibilidad corta por entradas completas + 'y N más'",
-      "más (ver descripción)" in kg.vinetas[0], kg.vinetas[0])
+check("1 a 5 viñetas ≤ 250", all(1 <= len(f.vinetas) <= 5 and all(0 < len(v) <= 250 for v in f.vinetas) for f in pub))
+check("viñetas sólo con compatibilidades, una por vehículo si son ≤ 5",
+      vz.vinetas == ["Compatible para Honda Accord 2.4L 2003-2007", "Compatible para Honda Civic 1.8L 2012-2015"],
+      vz.vinetas)
+check("todo lo demás va en la descripción", all(x in kg.descripcion for x in (
+    "Número de parte: KGP-1449", "Números OEM: 12345, 67890", "Material: aluminio", "Garantía de 2 meses",
+    "Verifica año, modelo y motor")), kg.descripcion)
+check("sin sobrantes no hay revisión", vz.revision == [] and "También compatible" not in vz.descripcion)
+donde = {}
+for vehiculo, lugar in kg.revision:
+    donde.setdefault(lugar, []).append(vehiculo)
+check("ningún vehículo se pierde: todos en viñetas, descripción o «No cupo»",
+      len(kg.revision) == 63 and all(any(v in x for x in kg.vinetas) for v in donde["Viñetas"])
+      and all(v in kg.descripcion for v in donde.get("Descripción", [])), {k: len(v) for k, v in donde.items()})
 check("descripción ≤ 2,000 con descripción base", all(len(f.descripcion) <= 2000 for f in pub)
       and kg.descripcion.endswith("Factura disponible."))
-check("descripción corta compatibilidades con '… y N más'", "… y " in kg.descripcion)
+check("descripción corta compatibilidades con '… y N más'", ("No cupo" in donde) == ("… y " in kg.descripcion))
+enorme = ga.ficha_amazon({**PIEZAS[0], "compatibilidades": [
+    compat("Chevrolet", f"Modelo{i}", "4.8L", 1999, 2006) for i in range(200)]}, cfg)
+check("con demasiados vehículos: descripción ≤ 2,000, «… y N más» y el resto en «No cupo»",
+      len(enorme.descripcion) <= 2000 and len(enorme.revision) == 200
+      and f"… y {sum(d == 'No cupo' for _v, d in enorme.revision)} más" in enorme.descripcion)
+check("el aviso no se repite si la descripción base ya lo trae", ga.ficha_amazon(
+    PIEZAS[2], ga.ConfiguracionAmazon("KG", marca="X", descripcion_base="Verifica año y motor.")
+    ).descripcion.casefold().count("verifica año") == 1)
 check("keywords ≤ 250 bytes", all(len(f.keywords.encode("utf-8")) <= 250 for f in pub))
 check("keywords sin palabras del título",
       not ({w.casefold() for w in kg.keywords.split()} & {w.casefold() for w in kg.titulo.split()}), kg.keywords)
@@ -228,7 +271,8 @@ for invertir in (False, True):
     crear_plantilla(ruta, invertir=invertir)
     destino = _TMP / f"out_{invertir}.xlsx"
     escribir_amazon([ga.fila_plantilla(f, cfg) for f in pub], ruta, destino,
-                    [ga.fila_plantilla(f, cfg) for f in pc])
+                    [ga.fila_plantilla(f, cfg) for f in pc],
+                    [(f.sku, f.titulo, v, d) for f in pub + pc for v, d in f.revision])
     wb = openpyxl.load_workbook(destino)
     ws = wb["Plantilla"]
     col = {clave_base(ws.cell(5, c).value): c for c in range(1, ws.max_column + 1)}
@@ -263,6 +307,13 @@ for invertir in (False, True):
     check(f"[{etiqueta}] hoja oculta, nombre definido y validación conservados",
           wb["Dropdown Lists"].sheet_state == "hidden" and "product_type1.value" in wb.defined_names
           and len(ws.data_validations.dataValidation) == 1)
+    hr = wb[HOJA_REVISAR]
+    check(f"[{etiqueta}] hoja Revisar compatibilidades con un renglón por vehículo",
+          hr.max_row == 2 + 63 and hr["A3"].value == "KGP-1449" and hr.auto_filter.ref == "A2:D65", hr.max_row)
+    check(f"[{etiqueta}] viñetas que no se usan quedan vacías",
+          ws.cell(r_vz, col["bullet_point#1.value"]).value == vz.vinetas[0]
+          and all(ws.cell(r_vz, c).value is None for k, c in col.items()
+                  if k.startswith("bullet_point#") and k[13] in "345"))
     check(f"[{etiqueta}] la hoja activa es Plantilla", wb.active.title == "Plantilla")
 
 real = Path(__file__).resolve().parents[2] / "archivos/publicaciones-masivas/plantilla-amazon.xlsx"
